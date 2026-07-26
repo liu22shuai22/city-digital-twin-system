@@ -1,0 +1,127 @@
+/* 管理端内页浅色主题（驾驶舱大屏保持深色） */
+
+.admin-shell {
+  --admin-bg: #eef4fb;
+  --admin-card: #ffffff;
+  --admin-text: #1a2b3c;
+  --admin-text-muted: #5c6b7a;
+  --admin-border: #e4ebf3;
+  --admin-primary: #1989fa;
+  --admin-sidebar: #ffffff;
+  --admin-header: #ffffff;
+}
+
+.admin-shell .app-wrapper {
+  background: var(--admin-bg);
+}
+
+.admin-shell .sidebar-container {
+  background: var(--admin-sidebar);
+  border-right: 1px solid var(--admin-border);
+  box-shadow: 2px 0 12px rgba(26, 43, 60, 0.04);
+}
+
+.admin-shell .logo {
+  background: linear-gradient(135deg, #e8f4ff 0%, #f5faff 100%);
+  color: var(--admin-text);
+}
+
+.admin-shell .logo-icon {
+  color: var(--admin-primary);
+}
+
+.admin-shell .logo-title {
+  color: var(--admin-text);
+}
+
+.admin-shell .el-menu-vertical {
+  background-color: var(--admin-sidebar) !important;
+}
+
+.admin-shell .el-menu-vertical .el-menu-item {
+  color: var(--admin-text-muted) !important;
+}
+
+.admin-shell .el-menu-vertical .el-menu-item:hover {
+  background-color: #f0f7ff !important;
+  color: var(--admin-primary) !important;
+}
+
+.admin-shell :deep(.el-menu-item.is-active) {
+  background-color: #e8f4ff !important;
+  color: var(--admin-primary) !important;
+  border-right: 3px solid var(--admin-primary);
+}
+
+.admin-shell .header-container {
+  background: var(--admin-header);
+  border-bottom: 1px solid var(--admin-border);
+  box-shadow: 0 1px 4px rgba(26, 43, 60, 0.04);
+}
+
+.admin-shell .title,
+.admin-shell .hamburger,
+.admin-shell .user-info {
+  color: var(--admin-text);
+}
+
+.admin-shell .hamburger:hover {
+  color: var(--admin-primary);
+}
+
+.admin-shell .time {
+  color: var(--admin-text-muted);
+}
+
+.admin-shell .title-badge {
+  color: var(--admin-primary);
+  background: #e8f4ff;
+  border-color: #b3d8ff;
+}
+
+.admin-shell .page-footer {
+  border-top-color: var(--admin-border);
+}
+
+.admin-shell .page-footer p {
+  color: var(--admin-text-muted);
+}
+
+.admin-shell .page-footer .footer-brand {
+  color: var(--admin-text);
+}
+
+.admin-page {
+  background: var(--admin-card);
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  padding: 20px 24px;
+  min-height: calc(100vh - 140px);
+  box-shadow: 0 4px 20px rgba(26, 43, 60, 0.05);
+}
+
+.admin-page .page-header {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--admin-text);
+  margin-bottom: 20px;
+}
+
+.admin-page .filter-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.admin-page .pagination-wrapper {
+  margin-top: 20px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.admin-page .content-box {
+  line-height: 1.6;
+  color: var(--admin-text-muted);
+  white-space: pre-wrap;
+}

@@ -1,0 +1,312 @@
+/* ========== 企业级数据大屏 · 设计令牌 ========== */
+:root {
+  --bs-bg-deep: #0b1120;
+  --bs-bg-panel: rgba(15, 23, 42, 0.75);
+  --bs-bg-glass: rgba(15, 23, 42, 0.6);
+  --bs-primary: #00B4D8;
+  --bs-primary-dim: #3B82F6;
+  --bs-accent: #3dffa8;
+  --bs-warn: #F97316;
+  --bs-border: rgba(0, 180, 255, 0.35);
+  --bs-border-dim: rgba(0, 120, 200, 0.18);
+  --bs-text: #e8f4ff;
+  --bs-text-muted: rgba(150, 180, 210, 0.75);
+  --bs-glow: 0 0 20px rgba(0, 180, 255, 0.25);
+  --bs-glow-strong: 0 0 24px rgba(0, 180, 255, 0.4);
+  --bs-header-h: 56px;
+  --bs-footer-h: 24px;
+  --bs-radius: 12px;
+}
+
+/* ========== 面板：毛玻璃效果 + 发光边框 ========== */
+.cockpit-panel {
+  position: relative;
+  background: var(--bs-bg-panel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--bs-border-dim);
+  border-radius: var(--bs-radius);
+  box-shadow:
+    var(--bs-glow),
+    inset 0 0 40px rgba(0, 100, 200, 0.04);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 四角 L 形装饰（企业大屏常见） */
+.cockpit-panel::before,
+.cockpit-panel::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cockpit-panel::before {
+  top: 0;
+  left: 0;
+  border-top: 2px solid var(--bs-primary);
+  border-left: 2px solid var(--bs-primary);
+  box-shadow: -2px -2px 8px rgba(0, 212, 255, 0.35);
+}
+
+.cockpit-panel::after {
+  top: 0;
+  right: 0;
+  border-top: 2px solid var(--bs-primary);
+  border-right: 2px solid var(--bs-primary);
+  box-shadow: 2px -2px 8px rgba(0, 212, 255, 0.35);
+}
+
+.cockpit-panel__corners-b {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cockpit-panel__corners-b::before,
+.cockpit-panel__corners-b::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.cockpit-panel__corners-b::before {
+  left: 0;
+  border-bottom: 2px solid var(--bs-primary-dim);
+  border-left: 2px solid var(--bs-primary-dim);
+}
+
+.cockpit-panel__corners-b::after {
+  right: 0;
+  border-bottom: 2px solid var(--bs-primary-dim);
+  border-right: 2px solid var(--bs-primary-dim);
+}
+
+.cockpit-panel__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--bs-border-dim);
+  background: linear-gradient(
+    90deg,
+    rgba(0, 136, 255, 0.15) 0%,
+    rgba(0, 80, 160, 0.05) 50%,
+    transparent 100%
+  );
+}
+
+.cockpit-panel__head::after {
+  content: '';
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--bs-primary) 20%,
+    var(--bs-primary) 80%,
+    transparent
+  );
+  opacity: 0.5;
+}
+
+.cockpit-panel__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--bs-text);
+  letter-spacing: 1px;
+}
+
+.cockpit-panel__title::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  margin-right: 10px;
+  vertical-align: -2px;
+  background: linear-gradient(180deg, var(--bs-primary), var(--bs-primary-dim));
+  box-shadow: 0 0 10px var(--bs-primary);
+}
+
+.cockpit-panel__sub {
+  font-size: 10px;
+  color: var(--bs-text-muted);
+  padding: 3px 10px;
+  border: 1px solid var(--bs-border-dim);
+  border-radius: 2px;
+  background: rgba(0, 40, 80, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit-panel__sub.is-loading {
+  color: var(--bs-primary);
+  border-color: rgba(0, 212, 255, 0.35);
+  animation: bs-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes bs-blink {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.cockpit-panel__body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+}
+
+.cockpit-panel__body::-webkit-scrollbar {
+  width: 4px;
+}
+
+.cockpit-panel__body::-webkit-scrollbar-thumb {
+  background: rgba(0, 180, 255, 0.4);
+  border-radius: 0;
+}
+
+/* ========== KPI 指标卡（企业大屏数字突出） ========== */
+.cockpit-stat {
+  position: relative;
+  background: rgba(0, 20, 50, 0.55);
+  border: 1px solid var(--bs-border-dim);
+  border-radius: 2px;
+  padding: 12px 10px 14px;
+  overflow: hidden;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.cockpit-stat::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--bs-primary-dim), transparent);
+  opacity: 0.6;
+}
+
+.cockpit-stat:hover {
+  border-color: var(--bs-border);
+  box-shadow: inset 0 0 24px rgba(0, 150, 255, 0.08);
+}
+
+.cockpit-stat.is-empty .cockpit-stat__value {
+  color: rgba(120, 150, 180, 0.4);
+  font-size: 20px;
+}
+
+.cockpit-stat__label {
+  font-size: 11px;
+  color: var(--bs-text-muted);
+  margin-bottom: 6px;
+  letter-spacing: 0.5px;
+}
+
+.cockpit-stat__value {
+  font-family: ui-monospace, 'DIN Alternate', 'Consolas', monospace;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--bs-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-shadow: 0 0 16px rgba(0, 212, 255, 0.2);
+}
+
+.cockpit-stat__unit {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--bs-text-muted);
+  margin-left: 2px;
+}
+
+/* ========== 区块小标题 ========== */
+.cockpit-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--bs-text);
+  letter-spacing: 0.5px;
+}
+
+.cockpit-section-title::before {
+  content: '';
+  flex: 0 0 24px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--bs-primary), transparent);
+}
+
+.cockpit-section-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--bs-border-dim));
+}
+
+/* ========== Element 深色适配 ========== */
+.cockpit-panel .el-select__wrapper,
+.cockpit-panel .el-input__wrapper {
+  background: rgba(0, 25, 55, 0.85) !important;
+  border-radius: 2px !important;
+  box-shadow: 0 0 0 1px var(--bs-border-dim) inset !important;
+}
+
+.cockpit-panel .el-select__placeholder,
+.cockpit-panel .el-input__inner {
+  color: var(--bs-text) !important;
+}
+
+.cockpit-panel .el-tabs__header {
+  margin: 0;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--bs-border-dim);
+  background: linear-gradient(180deg, rgba(0, 80, 160, 0.12), transparent);
+}
+
+.cockpit-panel .el-tabs__item {
+  color: var(--bs-text-muted) !important;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+}
+
+.cockpit-panel .el-tabs__item.is-active {
+  color: var(--bs-primary) !important;
+  font-weight: 600;
+}
+
+.cockpit-panel .el-tabs__active-bar {
+  background: linear-gradient(90deg, var(--bs-primary-dim), var(--bs-primary)) !important;
+  height: 2px !important;
+}
+
+.cockpit-panel .el-tabs__nav-wrap::after {
+  display: none !important;
+}
+
+.cockpit-panel .el-button--primary {
+  --el-button-bg-color: rgba(0, 120, 220, 0.85);
+  --el-button-border-color: var(--bs-primary-dim);
+  border-radius: 2px;
+}
+
+.dashboard-stage :deep(.cesium-widget-credits) {
+  display: none !important;
+}

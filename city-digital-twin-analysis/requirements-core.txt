@@ -1,0 +1,8 @@
+# 不含 PyTorch — 请用 setup-pytorch.ps1 或 setup-conda.ps1 安装 torch
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+python-multipart>=0.0.9
+pillow>=10.2.0
+numpy>=1.26.0
+transformers>=4.38.0
+huggingface_hub>=0.20.0

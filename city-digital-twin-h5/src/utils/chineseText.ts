@@ -1,0 +1,31 @@
+/** 常见繁体地名用字 → 简体（第三方逆地理偶发返回繁体） */
+export function toSimplifiedPlaceName(text: string): string {
+  if (!text) return text
+  return text
+    .replace(/區/g, '区')
+    .replace(/縣/g, '县')
+    .replace(/鎮/g, '镇')
+    .replace(/鄉/g, '乡')
+    .replace(/東/g, '东')
+    .replace(/門/g, '门')
+    .replace(/廣/g, '广')
+    .replace(/灣/g, '湾')
+    .replace(/島/g, '岛')
+    .replace(/橋/g, '桥')
+    .replace(/嶺/g, '岭')
+    .replace(/莊/g, '庄')
+    .replace(/營/g, '营')
+    .replace(/場/g, '场')
+    .replace(/園/g, '园')
+    .replace(/興/g, '兴')
+    .replace(/無/g, '无')
+    .replace(/陽/g, '阳')
+    .replace(/陰/g, '阴')
+    .replace(/馬/g, '马')
+    .replace(/龍/g, '龙')
+    .replace(/鳳/g, '凤')
+    .replace(/國/g, '国')
+    .replace(/孫/g, '孙')
+    .replace(/遼/g, '辽')
+    .replace(/臺/g, '台')
+}

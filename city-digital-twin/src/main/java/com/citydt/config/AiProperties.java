@@ -1,0 +1,42 @@
+package com.citydt.config;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+@Data
+@Component
+@ConfigurationProperties(prefix = "app.ai")
+public class AiProperties {
+
+    private boolean enabled = true;
+
+    /** 硅基流动 API Key，建议通过环境变量 SILICONFLOW_API_KEY 注入 */
+    private String apiKey = "";
+
+    private String baseUrl = "https://api.siliconflow.cn/v1";
+
+    /** 主模型（须在硅基流动控制台可用，见 https://cloud.siliconflow.cn/models） */
+    private String model = "deepseek-ai/DeepSeek-V4-Pro";
+
+    /** 主模型失败时自动重试的备用模型（可留空关闭） */
+    private String fallbackModel = "Qwen/Qwen2.5-7B-Instruct";
+
+    private int maxTokens = 1024;
+
+    private double temperature = 0.6;
+
+    private int timeoutSeconds = 60;
+
+    /** 单次请求最多携带的历史轮数（user+assistant 各算一条） */
+    private int maxHistoryMessages = 20;
+
+    /** 每用户每分钟最大请求次数，0 表示不限制 */
+    private int rateLimitPerMinute = 10;
+
+    /** 触发限流时提示的冷却秒数（仅文案，实际按分钟窗口） */
+    private int rateLimitCooldownSeconds = 60;
+
+    /** 是否开放流式接口 */
+    private boolean streamEnabled = true;
+}
