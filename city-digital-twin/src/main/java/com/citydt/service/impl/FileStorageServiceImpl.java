@@ -37,6 +37,65 @@ public class FileStorageServiceImpl implements FileStorageService {
         return storeImage(file, "avatar", (long) AVATAR_MAX_MB * 1024 * 1024, AVATAR_MAX_MB);
     }
 
+    @Override
+    public UploadResultDto storeBytes(byte[] data, String subDir, String preferredExt) {
+        if (data == null || data.length == 0) {
+            throw new IllegalArgumentException("图片数据为空");
+        }
+        long maxBytes = (long) uploadProperties.getMaxSizeMb() * 1024 * 1024 * 4;
+        if (data.length > maxBytes) {
+            throw new IllegalArgumentException("图片过大，无法保存");
+        }
+        String ext = preferredExt == null || preferredExt.isBlank() ? "jpg" : preferredExt.toLowerCase(Locale.ROOT);
+        if ("jpeg".equals(ext)) {
+            ext = "jpg";
+        }
+        if (!ALLOWED_EXT.contains(ext)) {
+            ext = "jpg";
+        }
+        String fileName = UUID.randomUUID().toString().replace("-", "") + "." + ext;
+        String dirName = subDir == null || subDir.isBlank() ? "ai-generated" : subDir;
+        Path dir = Paths.get(uploadProperties.getDir(), dirName).toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(dir);
+            Path target = dir.resolve(fileName);
+            Files.write(target, data);
+            String publicUrl = uploadProperties.getPublicBasePath() + "/" + dirName + "/" + fileName;
+            return new UploadResultDto(publicUrl, fileName);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("图片保存失败，请重试");
+        }
+    }
+
+    @Override
+    public Path resolveLocalUploadPath(String publicUrl) {
+        if (publicUrl == null || publicUrl.isBlank()) {
+            return null;
+        }
+        String base = uploadProperties.getPublicBasePath();
+        if (base == null) {
+            base = "/uploads";
+        }
+        String path = publicUrl.trim();
+        int idx = path.indexOf(base);
+        if (idx < 0) {
+            return null;
+        }
+        String relative = path.substring(idx + base.length());
+        while (relative.startsWith("/")) {
+            relative = relative.substring(1);
+        }
+        if (relative.isBlank() || relative.contains("..")) {
+            return null;
+        }
+        Path root = Paths.get(uploadProperties.getDir()).toAbsolutePath().normalize();
+        Path file = root.resolve(relative.replace('\\', '/')).normalize();
+        if (!file.startsWith(root) || !Files.isRegularFile(file)) {
+            return null;
+        }
+        return file;
+    }
+
     private UploadResultDto storeImage(MultipartFile file, String subDir, long maxBytes, int maxMbLabel) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("请选择要上传的图片");

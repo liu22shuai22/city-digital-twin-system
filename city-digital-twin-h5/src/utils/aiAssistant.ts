@@ -135,6 +135,8 @@ export function buildChatPayload(
 }
 
 export const QUICK_QUESTIONS = [
+  '这个助手能帮我做什么？',
+  '附近为什么显示暂无数据？',
   '帮我投诉路边坑洼，拟一份反馈',
   '有哪些方案可以投票？我想投赞成',
   '帮我打开生活圈看看附近医院',

@@ -456,6 +456,7 @@ public class AiChatServiceImpl implements AiChatService {
             case "propose_feedback" -> "拟反馈草稿";
             case "propose_vote" -> "拟投票确认";
             case "propose_street_photo" -> "准备街拍";
+            case "search_system_knowledge" -> "检索系统说明";
             default -> "调用工具";
         };
     }

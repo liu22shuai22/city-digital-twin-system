@@ -1,6 +1,7 @@
 package com.citydt.controller;
 
 import com.citydt.constant.AuthConstants;
+import com.citydt.exception.UnauthorizedException;
 import com.citydt.model.dto.*;
 import jakarta.validation.Valid;
 import com.citydt.service.AiChatService;
@@ -227,14 +228,23 @@ public class PublicController {
     @PostMapping("/ai/image/generate")
     public ImageGenerationResultDto generateImage(
             @Valid @RequestBody ImageGenerationRequestDto dto,
-            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId,
-            HttpServletRequest request) {
-        String rateKey = userId != null ? "user:" + userId : "ip:" + extractClientIp(request);
-        aiRateLimiter.checkAndConsumeImage(rateKey);
+            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId) {
+        if (userId == null) {
+            throw new UnauthorizedException("请先登录后再使用 AI 生图");
+        }
+        aiRateLimiter.checkAndConsumeImage("user:" + userId);
         return imageGenerationService.generateImage(
+                userId,
                 dto.getPrompt(),
                 dto.getNegativePrompt(),
-                dto.getImageSize()
-        );
+                dto.getImageSize(),
+                dto.getPhotoId());
+    }
+
+    @GetMapping("/ai/images/my")
+    public List<ImageGenerationResultDto> listMyAiImages(
+            @RequestAttribute(AuthConstants.REQUEST_USER_ID) Long userId,
+            @RequestParam(value = "limit", required = false, defaultValue = "20") Integer limit) {
+        return imageGenerationService.listMyImages(userId, limit == null ? 20 : limit);
     }
 }

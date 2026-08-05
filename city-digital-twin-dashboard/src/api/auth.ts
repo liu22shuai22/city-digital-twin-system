@@ -6,6 +6,7 @@ export const adminLogin = (data: { username: string; password: string }) => {
     url: '/admin/auth/login',
     method: 'post',
     data,
+    skipErrorToast: true,
   })
 }
 

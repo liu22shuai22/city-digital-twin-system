@@ -57,4 +57,30 @@ public class AiProperties {
 
     /** 思考力度：high（默认）或 max（更慢更贵，适合复杂办事） */
     private String reasoningEffort = "high";
+
+    /** 文生图 / 图生图模型（硅基流动模型广场） */
+    private String imageModel = "Kwai-Kolors/Kolors";
+
+    /** 提示词增强用的轻量聊天模型 */
+    private String imagePromptModel = "Qwen/Qwen2.5-7B-Instruct";
+
+    /** 系统知识 RAG（FAQ / 使用说明） */
+    private Rag rag = new Rag();
+
+    @Data
+    public static class Rag {
+        /** 总开关；关闭后工具返回明确提示，Agent 仍可用业务工具 */
+        private boolean enabled = true;
+
+        /** 硅基流动 Embedding 模型名（勿对 BGE 传 dimensions） */
+        private String embeddingModel = "BAAI/bge-m3";
+
+        private int topK = 4;
+
+        /** 向量检索最低相似度（0~1）；过低结果会被过滤，再走词法兜底 */
+        private double minScore = 0.45;
+
+        /** classpath 下语料目录，如 rag → classpath:rag/*.md */
+        private String classpathLocation = "rag";
+    }
 }

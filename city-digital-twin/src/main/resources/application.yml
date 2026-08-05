@@ -80,6 +80,15 @@ app:
     # DeepSeek 深度思考（前端展示「思考过程」）；关掉可更快更省
     thinking-enabled: true
     reasoning-effort: high
+    image-model: Kwai-Kolors/Kolors
+    image-prompt-model: Qwen/Qwen2.5-7B-Instruct
+    # 系统知识 RAG：FAQ/使用说明；业务数据仍走 Tools
+    rag:
+      enabled: true
+      embedding-model: BAAI/bge-m3
+      top-k: 4
+      min-score: 0.45
+      classpath-location: rag
   street-analysis:
     enabled: true
     base-url: http://127.0.0.1:8090

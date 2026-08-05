@@ -90,13 +90,20 @@ export interface ImageGenerationRequestDto {
   prompt: string
   negativePrompt?: string
   imageSize?: string
+  /** 基于本人街拍做图生图（改造想象） */
+  photoId?: number
 }
 
 export interface ImageGenerationResultDto {
+  id?: number
   imageUrl: string
   prompt: string
+  originalPrompt?: string
   model: string
+  mode?: 'txt2img' | 'img2img' | string
+  sourcePhotoId?: number
   processingTimeMs: number
+  createdAt?: string
 }
 
 export interface UserProfileDto {

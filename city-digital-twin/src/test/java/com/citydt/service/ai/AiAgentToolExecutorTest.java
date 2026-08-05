@@ -41,6 +41,8 @@ class AiAgentToolExecutorTest {
     private RoadVitalityService roadVitalityService;
     @Mock
     private PublicService publicService;
+    @Mock
+    private SystemKnowledgeService systemKnowledgeService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private AgentSessionStore sessionStore;
@@ -50,7 +52,12 @@ class AiAgentToolExecutorTest {
     void setUp() {
         sessionStore = new AgentSessionStore();
         tools = new AiAgentToolExecutor(
-                vitalityService, roadVitalityService, publicService, sessionStore, objectMapper);
+                vitalityService,
+                roadVitalityService,
+                publicService,
+                sessionStore,
+                objectMapper,
+                systemKnowledgeService);
     }
 
     @Test
@@ -69,9 +76,17 @@ class AiAgentToolExecutorTest {
                 "list_scenarios",
                 "propose_feedback",
                 "propose_vote",
-                "propose_street_photo"
+                "propose_street_photo",
+                "search_system_knowledge"
         )));
-        assertEquals(11, names.size());
+        assertEquals(12, names.size());
+    }
+
+    @Test
+    void searchSystemKnowledgeDelegatesToService() {
+        when(systemKnowledgeService.search("怎么提建议")).thenReturn("【系统知识检索结果】提建议步骤…");
+        String text = tools.searchSystemKnowledge("怎么提建议");
+        assertTrue(text.contains("提建议"));
     }
 
     @Test

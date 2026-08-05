@@ -28,7 +28,7 @@
           <div class="section-header">
             <h2 class="section-title">
               <span class="title-main">AI 灵感街景</span>
-              <span class="title-sub">输入描述，生成一张想象中的街景</span>
+              <span class="title-sub">文生图，或基于实拍做「改造想象」</span>
             </h2>
           </div>
 
@@ -42,6 +42,28 @@
               @keyup.enter="handleGenerateImage"
             />
 
+            <div v-if="photos.length > 0" class="source-photo-row">
+              <button
+                type="button"
+                class="source-clear"
+                :class="{ active: !selectedPhotoId }"
+                @click="selectedPhotoId = null"
+              >
+                纯文生图
+              </button>
+              <button
+                v-for="photo in photos.slice(0, 6)"
+                :key="photo.id"
+                type="button"
+                class="source-thumb"
+                :class="{ active: selectedPhotoId === photo.id }"
+                @click="selectedPhotoId = photo.id"
+              >
+                <LazyImage :src="resolveMediaUrl(photo.imageUrl)" alt="参考街拍" />
+              </button>
+            </div>
+            <p v-if="selectedPhotoId" class="source-hint">已选实拍：将按描述做改造想象（图生图）</p>
+
             <button
               type="button"
               class="generate-btn"
@@ -51,7 +73,7 @@
             >
               <van-loading v-if="isGenerating" size="18px" color="#fff" />
               <van-icon v-else name="smile-o" />
-              <span>{{ isGenerating ? '正在生成…' : 'AI 生成街景' }}</span>
+              <span>{{ generateButtonLabel }}</span>
             </button>
 
             <div class="suggestions-container">
@@ -69,18 +91,18 @@
 
           <div v-if="isGenerating" class="generating-panel">
             <van-loading size="24px" color="#1989fa" />
-            <p>正在根据描述生成街景，请稍候…</p>
+            <p>{{ selectedPhotoId ? '正在基于街拍生成改造想象…' : '正在根据描述生成街景…' }}</p>
           </div>
 
           <div v-else-if="generateError" class="error-state">
             <van-icon name="warning-o" size="28" color="#ff976a" />
-            <p class="error-text">生成失败了，再试一次吧</p>
+            <p class="error-text">{{ generateErrorMsg || '生成失败了，再试一次吧' }}</p>
             <button type="button" class="retry-btn" @click="handleGenerateImage">
               重新生成
             </button>
           </div>
 
-          <div v-else-if="displayItems.length > 0" class="inspiration-display">
+          <div v-if="!isGenerating && displayItems.length > 0" class="inspiration-display">
             <div class="inspiration-grid">
               <div
                 v-for="(item, index) in displayItems"
@@ -91,7 +113,7 @@
               >
                 <div class="card-image-wrapper">
                   <LazyImage :src="resolveMediaUrl(item.imageUrl)" :alt="item.title" class="card-image" />
-                  <div class="ai-badge">AI 生成</div>
+                  <div class="ai-badge">{{ item.mode === 'img2img' ? '改造想象' : 'AI 生成' }}</div>
                 </div>
                 <div class="card-content">
                   <div class="card-prompt-wrapper">
@@ -226,10 +248,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
-import { getMyPhotos, generateImage } from '@/api/index'
+import type { AxiosError } from 'axios'
+import { getMyPhotos, getMyAiImages, generateImage } from '@/api/index'
 import type { StreetPhotoItem } from '@/api/types'
 import LazyImage from '@/components/LazyImage.vue'
 import { resolveMediaUrl } from '@/utils/mediaUrl'
@@ -238,18 +261,14 @@ import { getAuthToken } from '@/utils/token'
 import { getScoreLevel, getScoreLevelText } from '@/utils/scoreLevel'
 import { formatRelativeTime } from '@/utils/relativeTime'
 
-const AI_STREET_PROMPT_PREFIX = '城市街景照片，'
-const AI_STREET_PROMPT_SUFFIX =
-  '，真实城市街道，建筑，真实感强烈，高质量街拍照片，不要人物肖像，不要动物，不要船只，只包含城市街道和建筑'
-
 interface AiGalleryItem {
   id: number
   imageUrl: string
   title: string
   prompt: string
+  mode: string
   isAiGenerated: true
   isNew: boolean
-  favorited: boolean
 }
 
 const router = useRouter()
@@ -261,36 +280,43 @@ const showDetailPopup = ref(false)
 const selectedPhoto = ref<StreetPhotoItem | null>(null)
 
 const aiPrompt = ref('')
+const selectedPhotoId = ref<number | null>(null)
 const isGenerating = ref(false)
-const generatingProgress = ref(0)
 const generateError = ref(false)
+const generateErrorMsg = ref('')
 const displayItems = ref<AiGalleryItem[]>([])
 
 const promptSuggestions = [
-  '日落时的城市街道',
-  '雨后的小巷',
-  '绿树成荫',
-  '现代建筑掠影',
+  '增加行道树与绿化带',
+  '雨后的林荫街道',
+  '夜间暖黄路灯氛围',
+  '更宽敞的步行道',
   '复古电车街景',
 ]
 
-let progressTimer: ReturnType<typeof setInterval> | null = null
-let finishTimer: ReturnType<typeof setTimeout> | null = null
 let newBadgeTimer: ReturnType<typeof setTimeout> | null = null
 
+const generateButtonLabel = computed(() => {
+  if (isGenerating.value) return '正在生成…'
+  return selectedPhotoId.value ? '基于街拍生成改造' : 'AI 生成街景'
+})
+
 const clearGenerateTimers = () => {
-  if (progressTimer) {
-    clearInterval(progressTimer)
-    progressTimer = null
-  }
-  if (finishTimer) {
-    clearTimeout(finishTimer)
-    finishTimer = null
-  }
   if (newBadgeTimer) {
     clearTimeout(newBadgeTimer)
     newBadgeTimer = null
   }
+}
+
+const extractErrorMessage = (e: unknown): string => {
+  const ax = e as AxiosError<{ message?: string }>
+  const status = ax.response?.status
+  const msg = ax.response?.data?.message
+  if (status === 401) return '请先登录后再使用 AI 生图'
+  if (status === 429) return msg || '生图请求过于频繁，请稍后再试'
+  if (status === 503) return msg || 'AI 生图暂未配置，请联系管理员'
+  if (status === 502 || status === 400) return msg || '生成失败，请稍后重试'
+  return msg || '生成失败，请稍后重试'
 }
 
 const handleBack = () => {
@@ -300,6 +326,22 @@ const handleBack = () => {
 const goToPhoto = () => {
   router.push('/photo')
 }
+
+const mapAiResult = (item: {
+  id?: number
+  imageUrl: string
+  originalPrompt?: string
+  prompt: string
+  mode?: string
+}, isNew = false): AiGalleryItem => ({
+  id: item.id ?? Date.now(),
+  imageUrl: item.imageUrl,
+  title: item.mode === 'img2img' ? '改造想象' : 'AI 生成作品',
+  prompt: item.originalPrompt || item.prompt,
+  mode: item.mode || 'txt2img',
+  isAiGenerated: true,
+  isNew,
+})
 
 const loadPhotos = async () => {
   loading.value = true
@@ -315,9 +357,18 @@ const loadPhotos = async () => {
   }
 }
 
+const loadAiGallery = async () => {
+  if (!getAuthToken()) return
+  try {
+    const list = await getMyAiImages(20)
+    displayItems.value = (list || []).map((item) => mapAiResult(item, false))
+  } catch (e) {
+    console.error('获取 AI 生图历史失败', e)
+  }
+}
+
 const selectSuggestion = (suggestion: string) => {
   aiPrompt.value = suggestion
-  handleGenerateImage()
 }
 
 const handleGenerateImage = async () => {
@@ -332,37 +383,19 @@ const handleGenerateImage = async () => {
   clearGenerateTimers()
   isGenerating.value = true
   generateError.value = false
-  generatingProgress.value = 0
+  generateErrorMsg.value = ''
 
+  const userPrompt = aiPrompt.value.trim()
   try {
-    progressTimer = setInterval(() => {
-      generatingProgress.value = Math.min(generatingProgress.value + Math.random() * 15, 90)
-    }, 400)
-
     const result = await generateImage({
-      prompt: `${AI_STREET_PROMPT_PREFIX}${aiPrompt.value}${AI_STREET_PROMPT_SUFFIX}`,
+      prompt: userPrompt,
+      photoId: selectedPhotoId.value ?? undefined,
     })
 
-    if (progressTimer) {
-      clearInterval(progressTimer)
-      progressTimer = null
-    }
-    generatingProgress.value = 100
-
-    if (result && result.imageUrl) {
-      displayItems.value.unshift({
-        id: Date.now(),
-        imageUrl: result.imageUrl,
-        title: 'AI生成作品',
-        prompt: aiPrompt.value,
-        isAiGenerated: true,
-        isNew: true,
-        favorited: false,
-      })
-
-      showToast('图片生成成功！')
+    if (result?.imageUrl) {
+      displayItems.value.unshift(mapAiResult(result, true))
+      showToast(selectedPhotoId.value ? '改造想象已生成' : '图片生成成功')
       aiPrompt.value = ''
-
       newBadgeTimer = setTimeout(() => {
         const item = displayItems.value[0]
         if (item) item.isNew = false
@@ -370,26 +403,21 @@ const handleGenerateImage = async () => {
       }, 2500)
     } else {
       generateError.value = true
+      generateErrorMsg.value = '未返回图片，请重试'
     }
   } catch (e) {
     console.error('生成图片失败', e)
     generateError.value = true
-    if (progressTimer) {
-      clearInterval(progressTimer)
-      progressTimer = null
-    }
+    generateErrorMsg.value = extractErrorMessage(e)
+    showToast(generateErrorMsg.value)
   } finally {
-    finishTimer = setTimeout(() => {
-      isGenerating.value = false
-      generatingProgress.value = 0
-      finishTimer = null
-    }, 600)
+    isGenerating.value = false
   }
 }
 
 const downloadImage = (item: AiGalleryItem) => {
   const link = document.createElement('a')
-  link.href = item.imageUrl
+  link.href = resolveMediaUrl(item.imageUrl) || item.imageUrl
   link.download = `city-street-${item.id}.jpg`
   link.click()
   showToast('图片已保存')
@@ -428,6 +456,7 @@ const formatTime = formatRelativeTime
 
 onMounted(() => {
   loadPhotos()
+  loadAiGallery()
 })
 
 onBeforeUnmount(() => {
@@ -583,6 +612,64 @@ onBeforeUnmount(() => {
   background: #fff;
   border-color: #1989fa;
   box-shadow: 0 0 0 3px rgba(25, 137, 250, 0.12);
+}
+
+.source-photo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.source-clear {
+  flex-shrink: 0;
+  height: 52px;
+  padding: 0 12px;
+  border: 1.5px dashed #c8d6e5;
+  border-radius: 10px;
+  background: #f7f9fc;
+  color: #646566;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.source-clear.active {
+  border-style: solid;
+  border-color: #1989fa;
+  color: #1989fa;
+  background: #ecf5ff;
+}
+
+.source-thumb {
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f2f3f5;
+}
+
+.source-thumb.active {
+  border-color: #1989fa;
+}
+
+.source-thumb :deep(img),
+.source-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.source-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #1989fa;
 }
 
 .generate-btn {

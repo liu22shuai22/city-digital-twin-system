@@ -106,6 +106,15 @@ public class GlobalExceptionHandler {
                 request.getRequestURI()));
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ApiErrorResponse> handleIllegalState(IllegalStateException ex,
+                                                               HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(buildResponse(
+                HttpStatus.BAD_GATEWAY,
+                ex.getMessage() != null ? ex.getMessage() : "上游 AI 服务异常",
+                request.getRequestURI()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleGenericException(Exception ex,
                                                                    HttpServletRequest request) {

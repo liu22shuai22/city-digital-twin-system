@@ -65,7 +65,7 @@ export const getHistoryVotes = () => {
   })
 }
 
-/** AI 图片生成（硅基流动 Kwai-Kolors/Kolors，经后端代理） */
+/** AI 图片生成（文生图 / 基于街拍图生图，经后端代理并持久化） */
 export const generateImage = (data: ImageGenerationRequestDto) => {
   return request<ImageGenerationResultDto>({
     url: '/public/ai/image/generate',
@@ -74,8 +74,19 @@ export const generateImage = (data: ImageGenerationRequestDto) => {
       prompt: data.prompt,
       negativePrompt: data.negativePrompt ?? '',
       imageSize: data.imageSize ?? '1024x1024',
+      photoId: data.photoId,
     },
     timeout: 120000,
+    skipErrorToast: true,
+  })
+}
+
+/** 我的 AI 生图历史（已持久化） */
+export const getMyAiImages = (limit = 20) => {
+  return request<ImageGenerationResultDto[]>({
+    url: '/public/ai/images/my',
+    method: 'get',
+    params: { limit },
     skipErrorToast: true,
   })
 }

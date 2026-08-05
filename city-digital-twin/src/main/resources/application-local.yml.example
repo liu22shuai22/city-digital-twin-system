@@ -8,3 +8,5 @@ app:
     # 可选：关闭深度思考可更快更省
     # thinking-enabled: false
     # reasoning-effort: high   # high | max
+    # 可选：关闭系统知识 RAG
+    # rag.enabled: false

@@ -34,18 +34,33 @@ public class AiAgentToolExecutor {
     private final PublicService publicService;
     private final AgentSessionStore sessionStore;
     private final ObjectMapper objectMapper;
+    private final SystemKnowledgeService systemKnowledgeService;
 
     public AiAgentToolExecutor(
             VitalityService vitalityService,
             RoadVitalityService roadVitalityService,
             PublicService publicService,
             AgentSessionStore sessionStore,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            SystemKnowledgeService systemKnowledgeService) {
         this.vitalityService = vitalityService;
         this.roadVitalityService = roadVitalityService;
         this.publicService = publicService;
         this.sessionStore = sessionStore;
         this.objectMapper = objectMapper;
+        this.systemKnowledgeService = systemKnowledgeService;
+    }
+
+    @Tool(name = "search_system_knowledge",
+            value = "检索本应用使用说明与 FAQ。用户问「怎么用/有什么功能/为什么暂无数据/助手能做什么/如何提建议」等系统类问题时必须先调用；不要用它查活力分数或设施列表。")
+    public String searchSystemKnowledge(
+            @P(value = "query", required = true) String query) {
+        try {
+            return systemKnowledgeService.search(query);
+        } catch (Exception e) {
+            log.warn("系统知识检索异常: {}", e.getMessage());
+            return "知识库检索暂时失败，请引导用户打开对应页面，不要编造未检索到的政策条文。";
+        }
     }
 
     @Tool(name = "get_current_vitality", value = "查询指定或当前位置的活力分、绿视率。用户问「这里活力怎么样」时调用。")
