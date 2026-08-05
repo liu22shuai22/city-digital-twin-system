@@ -52,7 +52,16 @@ instance.interceptors.response.use(
 
     const skipToast = (error.config as AppRequestConfig | undefined)?.skipErrorToast
     if (!skipToast) {
-      const message = dataMessage || error.message || '网络错误'
+      let message = dataMessage || error.message || '网络错误'
+      if (!error.response) {
+        if (error.code === 'ECONNABORTED') {
+          message = '请求超时，请稍后重试'
+        } else {
+          message = '无法连接服务器，请确认后端已启动（默认 8080 端口）'
+        }
+      } else if (status === 503 && !dataMessage) {
+        message = '后端服务暂不可用，请稍后重试'
+      }
       if (errorCode) {
         showToast(`[${errorCode}] ${message}`)
       } else {

@@ -141,4 +141,41 @@ public final class FacilityTypeSupport {
                 .replace('-', '_')
                 .replace(' ', '_');
     }
+
+    /**
+     * 将中文/别名归一为库表/筛选用的英文 code；无法识别时返回 trim 后的原文小写。
+     * all/全部/空 → null（表示不筛选）
+     */
+    public static String normalizeCategoryFilter(String category) {
+        if (category == null || category.isBlank() || "all".equalsIgnoreCase(category) || "全部".equals(category)) {
+            return null;
+        }
+        String key = category.trim().toLowerCase(Locale.ROOT);
+        return switch (key) {
+            case "hospital", "医院", "healthcare" -> "hospital";
+            case "school", "学校", "education" -> "school";
+            case "park", "公园", "green" -> "park";
+            case "supermarket", "超市", "商场", "购物" -> "supermarket";
+            case "bus", "公交", "公交站", "bus_stop", "metro", "地铁", "地铁站" -> "bus_stop";
+            case "restaurant", "餐厅", "美食" -> "restaurant";
+            case "gym", "健身房" -> "gym";
+            case "fire_station", "消防站" -> "fire_station";
+            case "police", "派出所" -> "police";
+            default -> key;
+        };
+    }
+
+    /**
+     * 生活圈前端 Tab 用的 code：公交类统一为 bus（历史兼容），其余同 normalizeCategoryFilter，null→""
+     */
+    public static String normalizeLifeCircleTabCode(String category) {
+        String filtered = normalizeCategoryFilter(category);
+        if (filtered == null) {
+            return "";
+        }
+        if ("bus_stop".equals(filtered)) {
+            return "bus";
+        }
+        return filtered;
+    }
 }

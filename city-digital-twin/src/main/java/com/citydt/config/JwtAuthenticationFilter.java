@@ -34,8 +34,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String authHeader = request.getHeader(AuthConstants.AUTHORIZATION_HEADER);
-        String path = request.getRequestURI();
-        
+
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             try {
                 String token = jwtUtil.extractTokenFromHeader(authHeader);
@@ -48,11 +47,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
-        // 兼容旧代码：如果未认证且是公共接口，设置默认访客 ID (2L)
-        if (SecurityContextHolder.getContext().getAuthentication() == null && path.startsWith("/api/public/")) {
-            request.setAttribute(AuthConstants.REQUEST_USER_ID, 2L);
-        }
-
+        // 访客不注入伪造 userId；permitAll 接口用 required=false 接收 null
         filterChain.doFilter(request, response);
     }
 

@@ -48,4 +48,13 @@ public class AiProperties {
 
     /** 是否开放流式接口 */
     private boolean streamEnabled = true;
+
+    /**
+     * DeepSeek-V4 深度思考开关。开启后流式会推 reasoning（前端「思考过程」）。
+     * 思考 token 计入 maxTokens，建议同时提高 max-tokens。
+     */
+    private boolean thinkingEnabled = true;
+
+    /** 思考力度：high（默认）或 max（更慢更贵，适合复杂办事） */
+    private String reasoningEffort = "high";
 }

@@ -96,6 +96,16 @@ public class GlobalExceptionHandler {
                 request.getRequestURI()));
     }
 
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMethodNotSupported(
+            org.springframework.web.HttpRequestMethodNotSupportedException ex,
+            HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(buildResponse(
+                HttpStatus.METHOD_NOT_ALLOWED,
+                "不支持的请求方法：" + request.getMethod(),
+                request.getRequestURI()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleGenericException(Exception ex,
                                                                    HttpServletRequest request) {

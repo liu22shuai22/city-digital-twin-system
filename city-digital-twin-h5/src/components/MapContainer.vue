@@ -10,6 +10,9 @@
         <span class="toggle-icon">🏛️</span>
         <span class="toggle-label">活力色带</span>
       </button>
+      <p v-if="vitalityLayerVisible && vitalityLayerHint" class="vitality-layer-hint">
+        {{ vitalityLayerHint }}
+      </p>
     </div>
   </div>
 </template>
@@ -18,6 +21,12 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import L from 'leaflet'
 import { MAP_TILE_SOURCES } from '@/utils/mapTiles'
+import { DEFAULT_MAP_CENTER } from '@/constants/mapCenter'
+import { wgs84ToGcj02 } from '@/utils/coordTransform'
+import { getVitalityMap } from '@/api'
+
+const [defaultGcjLng, defaultGcjLat] = wgs84ToGcj02(DEFAULT_MAP_CENTER.lng, DEFAULT_MAP_CENTER.lat)
+const DEFAULT_MAP_VIEW: [number, number] = [defaultGcjLat, defaultGcjLng]
 
 interface VitalityRoad {
   id: number
@@ -77,6 +86,7 @@ const emit = defineEmits<{
 
 const mapRef = ref<HTMLElement | null>(null)
 const showLayerControls = ref(true)
+const vitalityLayerHint = ref('')
 let mapInstance: L.Map | null = null
 let markerLayerGroup = L.layerGroup()
 let shapeLayerGroup = L.layerGroup()
@@ -90,6 +100,7 @@ let tileProbeTimer: ReturnType<typeof setTimeout> | null = null
 let vitalityDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let vitalityLayerVisible = true
 let resizeObserver: ResizeObserver | null = null
+let mountInvalidateTimer: ReturnType<typeof setTimeout> | null = null
 
 const onVitalityLayerToggle = () => {
   toggleVitalityLayer(!vitalityLayerVisible)
@@ -109,56 +120,80 @@ const switchToNextTileSource = (map: L.Map, failedName: string) => {
   attachTileLayer(map)
 }
 
-const generateMockVitalityRoads = (minLng: number, minLat: number, maxLng: number, maxLat: number): VitalityRoad[] => {
+type VitalityFetchResult = {
+  roads: VitalityRoad[]
+  error?: 'unavailable' | 'empty'
+}
+
+const normalizeVitalityScore = (score: number): number => {
+  if (score >= 0 && score <= 1) return score * 100
+  return Math.min(100, Math.max(0, score))
+}
+
+const parseVitalityFeatureCollection = (data: unknown): VitalityRoad[] => {
+  if (!data || typeof data !== 'object') return []
+
+  const root = data as Record<string, unknown>
+  const features = Array.isArray(root.features)
+    ? root.features
+    : Array.isArray(data)
+      ? (data as unknown[])
+      : []
+
   const roads: VitalityRoad[] = []
-  const centerLng = (minLng + maxLng) / 2
-  const centerLat = (minLat + maxLat) / 2
-  const spanLng = maxLng - minLng
-  const spanLat = maxLat - minLat
+  for (const raw of features) {
+    if (!raw || typeof raw !== 'object') continue
+    const feature = raw as Record<string, unknown>
+    const propsObj = (feature.properties ?? feature) as Record<string, unknown>
+    const geometry = (feature.geometry ?? propsObj.geometry) as
+      | { type?: string; coordinates?: number[][] }
+      | string
+      | undefined
 
-  const roadConfigs = [
-    { points: [[0, 0], [0.3, 0.1], [0.6, -0.05], [1, 0]], score: 85 },
-    { points: [[0, 0.2], [0.4, 0.3], [0.8, 0.25]], score: 45 },
-    { points: [[0.2, -0.1], [0.5, -0.3], [0.9, -0.2]], score: 25 },
-    { points: [[-0.1, -0.2], [0.3, -0.15], [0.7, -0.25], [1.1, -0.2]], score: 72 },
-    { points: [[0.1, 0.4], [0.5, 0.5], [0.9, 0.45]], score: 58 },
-    { points: [[-0.05, 0.1], [0.25, 0.05], [0.5, 0.15], [0.75, 0.1]], score: 90 },
-  ]
+    let parsedGeometry: { type: string; coordinates: number[][] } | null = null
+    if (typeof geometry === 'string') {
+      try {
+        parsedGeometry = JSON.parse(geometry)
+      } catch {
+        parsedGeometry = null
+      }
+    } else if (geometry && typeof geometry === 'object' && Array.isArray(geometry.coordinates)) {
+      parsedGeometry = {
+        type: geometry.type || 'LineString',
+        coordinates: geometry.coordinates,
+      }
+    }
 
-  roadConfigs.forEach((config, index) => {
-    const coordinates = config.points.map(([relLng, relLat]) => [
-      centerLng + (relLng - 0.5) * spanLng * 1.2,
-      centerLat + (relLat - 0.5) * spanLat * 1.2,
-    ])
+    if (!parsedGeometry) continue
+
+    const scoreRaw =
+      propsObj.vitality_score ?? propsObj.vitalityScore ?? propsObj.score ?? 0
+    const idRaw = propsObj.road_id ?? propsObj.roadId ?? propsObj.id ?? roads.length + 1
+
     roads.push({
-      id: index + 1,
-      geometry: {
-        type: 'LineString',
-        coordinates,
-      },
-      vitalityScore: config.score,
+      id: Number(idRaw) || roads.length + 1,
+      geometry: parsedGeometry,
+      vitalityScore: normalizeVitalityScore(Number(scoreRaw) || 0),
     })
-  })
-
+  }
   return roads
 }
 
-const fetchVitalityRoads = async (minLng: number, minLat: number, maxLng: number, maxLat: number): Promise<VitalityRoad[]> => {
+const fetchVitalityRoads = async (
+  minLng: number,
+  minLat: number,
+  maxLng: number,
+  maxLat: number
+): Promise<VitalityFetchResult> => {
   try {
-    const response = await fetch(
-      `/api/public/vitality/map?minLng=${minLng}&minLat=${minLat}&maxLng=${maxLng}&maxLat=${maxLat}`
-    )
-    if (!response.ok) {
-      throw new Error('API not available')
+    const data = await getVitalityMap({ minLng, minLat, maxLng, maxLat })
+    const roads = parseVitalityFeatureCollection(data)
+    if (roads.length === 0) {
+      return { roads: [], error: 'empty' }
     }
-    const data = await response.json()
-    return data.map((item: any) => ({
-      id: item.roadId,
-      geometry: item.geometry,
-      vitalityScore: item.vitalityScore,
-    }))
+    return { roads }
   } catch {
-    return generateMockVitalityRoads(minLng, minLat, maxLng, maxLat)
+    return { roads: [], error: 'unavailable' }
   }
 }
 
@@ -169,7 +204,7 @@ const renderVitalityLayer = async () => {
   const southWest = bounds.getSouthWest()
   const northEast = bounds.getNorthEast()
 
-  const roads = await fetchVitalityRoads(
+  const { roads, error } = await fetchVitalityRoads(
     southWest.lng,
     southWest.lat,
     northEast.lng,
@@ -178,8 +213,18 @@ const renderVitalityLayer = async () => {
 
   vitalityLayerGroup.clearLayers()
 
+  if (error === 'unavailable') {
+    vitalityLayerHint.value = '无法加载活力数据，请确认后端已启动'
+  } else if (error === 'empty') {
+    vitalityLayerHint.value = '当前视野暂无道路活力数据'
+  } else {
+    vitalityLayerHint.value = ''
+  }
+
   roads.forEach((road) => {
-    const latlngs = road.geometry.coordinates.map((coord: number[]) => [coord[1], coord[0]] as [number, number])
+    const latlngs = road.geometry.coordinates.map(
+      (coord: number[]) => [coord[1], coord[0]] as [number, number]
+    )
     L.polyline(latlngs, {
       color: getVitalityColor(road.vitalityScore),
       weight: 5,
@@ -200,6 +245,9 @@ const scheduleVitalityUpdate = () => {
 
 const toggleVitalityLayer = (visible: boolean) => {
   vitalityLayerVisible = visible
+  if (!visible) {
+    vitalityLayerHint.value = ''
+  }
   if (mapInstance) {
     if (visible) {
       vitalityLayerGroup.addTo(mapInstance)
@@ -279,7 +327,7 @@ onMounted(() => {
   if (!mapRef.value) return
 
   mapInstance = L.map(mapRef.value, {
-    center: props.center || [39.9042, 116.4074],
+    center: props.center || DEFAULT_MAP_VIEW,
     zoom: props.zoom || 13,
     zoomControl: false,
     attributionControl: true,
@@ -330,13 +378,18 @@ onMounted(() => {
     applyCenter()
   })
 
-  setTimeout(() => {
+  mountInvalidateTimer = setTimeout(() => {
+    mountInvalidateTimer = null
     invalidate()
     renderVitalityLayer()
   }, 300)
 })
 
 onBeforeUnmount(() => {
+  if (mountInvalidateTimer) {
+    clearTimeout(mountInvalidateTimer)
+    mountInvalidateTimer = null
+  }
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -546,6 +599,19 @@ const renderLayers = () => {
 .layer-toggle:hover {
   background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.vitality-layer-hint {
+  margin: 0;
+  max-width: 160px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #646566;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
 .layer-toggle.active {

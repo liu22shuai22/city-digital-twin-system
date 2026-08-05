@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.citydt.model.entity.PublicFeedback;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
@@ -15,18 +16,9 @@ import java.util.List;
 public interface PublicFeedbackMapper extends BaseMapper<PublicFeedback> {
 
     @Insert("INSERT INTO public_feedback (user_id, user_token, geom, content, category, address, image_url, status) " +
-            "VALUES (#{userId}, #{userToken}, ST_GeomFromText(#{geomWkt}), #{content}, #{category}, #{address}, #{imageUrl}, #{status})")
-    int insertFeedback(@Param("userId") Long userId,
-                       @Param("userToken") String userToken,
-                       @Param("geomWkt") String geomWkt,
-                       @Param("content") String content,
-                       @Param("category") String category,
-                       @Param("address") String address,
-                       @Param("imageUrl") String imageUrl,
-                       @Param("status") String status);
-
-    @Select("SELECT COUNT(*) FROM public_feedback WHERE user_token = #{userToken}")
-    int countByUserToken(@Param("userToken") String userToken);
+            "VALUES (#{userId}, #{userToken}, ST_GeomFromText(#{geom}), #{content}, #{category}, #{address}, #{imageUrl}, #{status})")
+    @Options(useGeneratedKeys = true, keyProperty = "id", keyColumn = "id")
+    int insertFeedback(PublicFeedback feedback);
 
     @Select("<script>" +
             "SELECT id, user_token AS userToken, ST_AsGeoJSON(geom) AS geometry, content, " +

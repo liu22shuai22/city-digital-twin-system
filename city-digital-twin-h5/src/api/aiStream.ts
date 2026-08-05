@@ -1,8 +1,9 @@
 import { getAuthToken } from '@/utils/token'
 import type { AiChatRequestDto } from '@/api/types'
+import type { AgentActionEvent } from '@/utils/agentActions'
 
 export interface AiStreamEvent {
-  type: 'chunk' | 'reasoning' | 'answer' | 'done' | 'error' | 'heartbeat' | 'chain_step'
+  type: 'reasoning' | 'answer' | 'done' | 'error' | 'heartbeat' | 'chain_step' | 'action'
   content?: string
   message?: string
   model?: string
@@ -10,6 +11,14 @@ export interface AiStreamEvent {
   title?: string
   description?: string
   status?: string
+  name?: string
+  path?: string
+  query?: Record<string, string>
+  lng?: number
+  lat?: number
+  confirmType?: string
+  summary?: string
+  payload?: Record<string, unknown>
 }
 
 export interface AiChainStep {
@@ -20,11 +29,11 @@ export interface AiChainStep {
 }
 
 export interface AiStreamHandlers {
-  onChunk: (text: string) => void
   onReasoning?: (text: string) => void
   onAnswer?: (text: string) => void
   onDone?: (model?: string) => void
   onChainStep?: (step: AiChainStep) => void
+  onAction?: (action: AgentActionEvent) => void
 }
 
 const API_BASE = '/api'
@@ -48,15 +57,26 @@ function parseSseBlocks(buffer: string, handlers: AiStreamHandlers): string {
       if (evt.type === 'heartbeat') {
         continue
       }
-      if (evt.type === 'chain_step' && evt.step !== undefined && evt.title && evt.status) {
+      if (evt.type === 'action') {
+        handlers.onAction?.({
+          type: 'action',
+          name: evt.name,
+          path: evt.path,
+          query: evt.query,
+          lng: evt.lng,
+          lat: evt.lat,
+          confirmType: evt.confirmType,
+          title: evt.title,
+          summary: evt.summary,
+          payload: evt.payload,
+        })
+      } else if (evt.type === 'chain_step' && evt.step !== undefined && evt.title && evt.status) {
         handlers.onChainStep?.({
           step: evt.step,
           title: evt.title,
           description: evt.description || '',
-          status: evt.status as any,
+          status: evt.status as AiChainStep['status'],
         })
-      } else if (evt.type === 'chunk' && evt.content) {
-        handlers.onChunk(evt.content)
       } else if (evt.type === 'reasoning' && evt.content) {
         handlers.onReasoning?.(evt.content)
       } else if (evt.type === 'answer' && evt.content) {
@@ -76,7 +96,7 @@ function parseSseBlocks(buffer: string, handlers: AiStreamHandlers): string {
   return rest
 }
 
-/** AI 流式对话（SSE） */
+/** AI Agent 流式对话（SSE：工具步骤 + 客户端动作/确认卡 + 回答） */
 export async function chatAiStream(
   data: AiChatRequestDto,
   handlers: AiStreamHandlers,

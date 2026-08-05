@@ -9,6 +9,8 @@ import dev.langchain4j.service.AiServices;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -34,13 +36,19 @@ public class CitizenAssistantFactory {
     }
 
     public CitizenAssistant assistant(String modelName) {
-        String key = modelName == null ? "" : modelName;
-        return assistantCache.computeIfAbsent(key, this::createAssistant);
+        String key = cacheKey(modelName);
+        return assistantCache.computeIfAbsent(key, ignored -> createAssistant(modelName));
     }
 
     /** API Key 变更或测试场景下清缓存 */
     public void clearCache() {
         assistantCache.clear();
+    }
+
+    private String cacheKey(String modelName) {
+        return (modelName == null ? "" : modelName)
+                + "|think=" + aiProperties.isThinkingEnabled()
+                + "|effort=" + normalizeEffort(aiProperties.getReasoningEffort());
     }
 
     private CitizenAssistant createAssistant(String modelName) {
@@ -64,10 +72,7 @@ public class CitizenAssistantFactory {
                 .timeout(Duration.ofSeconds(Math.max(15, aiProperties.getTimeoutSeconds())))
                 .logRequests(false)
                 .logResponses(false);
-        Map<String, Object> custom = thinkingDisabledParams(modelName);
-        if (!custom.isEmpty()) {
-            builder.customParameters(custom);
-        }
+        applyThinking(builder, modelName);
         return builder.build();
     }
 
@@ -81,18 +86,77 @@ public class CitizenAssistantFactory {
                 .timeout(Duration.ofSeconds(Math.max(15, aiProperties.getTimeoutSeconds())))
                 .logRequests(false)
                 .logResponses(false);
-        Map<String, Object> custom = thinkingDisabledParams(modelName);
-        if (!custom.isEmpty()) {
-            builder.customParameters(custom);
-        }
+        applyThinking(builder, modelName);
         return builder.build();
     }
 
-    private static Map<String, Object> thinkingDisabledParams(String modelName) {
-        if (modelName != null && modelName.toLowerCase().contains("deepseek-v4")) {
-            return Map.of("thinking", Map.of("type", "disabled"));
+    /**
+     * 关键点：LangChain4j 默认 returnThinking=false，即使模型吐出 reasoning_content
+     * 也不会触发 onPartialThinking，前端就只有「直接回答」。
+     */
+    private void applyThinking(OpenAiChatModel.OpenAiChatModelBuilder builder, String modelName) {
+        if (!supportsThinking(modelName)) {
+            return;
         }
-        return Map.of();
+        boolean on = aiProperties.isThinkingEnabled();
+        builder.returnThinking(on).sendThinking(on);
+        if (on) {
+            builder.reasoningEffort(normalizeEffort(aiProperties.getReasoningEffort()));
+        }
+        Map<String, Object> custom = thinkingCustomParams(modelName, on);
+        if (!custom.isEmpty()) {
+            builder.customParameters(custom);
+        }
+    }
+
+    private void applyThinking(OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder builder, String modelName) {
+        if (!supportsThinking(modelName)) {
+            return;
+        }
+        boolean on = aiProperties.isThinkingEnabled();
+        builder.returnThinking(on).sendThinking(on);
+        if (on) {
+            builder.reasoningEffort(normalizeEffort(aiProperties.getReasoningEffort()));
+        }
+        Map<String, Object> custom = thinkingCustomParams(modelName, on);
+        if (!custom.isEmpty()) {
+            builder.customParameters(custom);
+        }
+    }
+
+    private static boolean supportsThinking(String modelName) {
+        if (modelName == null) {
+            return false;
+        }
+        String m = modelName.toLowerCase(Locale.ROOT);
+        return m.contains("deepseek-v4")
+                || m.contains("deepseek-r1")
+                || m.contains("qwq")
+                || m.contains("glm-z1")
+                || m.contains("thinking");
+    }
+
+    private Map<String, Object> thinkingCustomParams(String modelName, boolean enabled) {
+        String m = modelName.toLowerCase(Locale.ROOT);
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (m.contains("deepseek-v4")) {
+            params.put("thinking", Map.of("type", enabled ? "enabled" : "disabled"));
+        } else if (enabled && m.contains("deepseek-r1")) {
+            // 硅基流动 R1：限制思考长度，避免拖太久
+            params.put("thinking_budget", Math.min(2048, Math.max(512, aiProperties.getMaxTokens() / 2)));
+        }
+        return params;
+    }
+
+    private static String normalizeEffort(String effort) {
+        if (effort == null || effort.isBlank()) {
+            return "high";
+        }
+        String e = effort.trim().toLowerCase(Locale.ROOT);
+        if ("max".equals(e) || "high".equals(e) || "low".equals(e)) {
+            return e;
+        }
+        return "high";
     }
 
     private static String blankToPlaceholder(String apiKey) {

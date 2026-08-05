@@ -78,7 +78,7 @@ public class AiChatServiceImpl implements AiChatService {
         String fallback = aiProperties.getFallbackModel();
 
         try {
-            return invokeChat(request, primary, allowCustomSystem);
+            return invokeChat(request, primary, allowCustomSystem, userId);
         } catch (RuntimeException first) {
             if (fallback == null || fallback.isBlank() || fallback.equals(primary)) {
                 throw wrapModelError(first);
@@ -86,7 +86,7 @@ public class AiChatServiceImpl implements AiChatService {
             log.warn("AI primary model failed ({}), retry with fallback: {} — {}",
                     primary, fallback, first.getMessage());
             try {
-                AiChatResponseDto dto = invokeChat(request, fallback, allowCustomSystem);
+                AiChatResponseDto dto = invokeChat(request, fallback, allowCustomSystem, userId);
                 dto.setModel(fallback + " (备用)");
                 return dto;
             } catch (RuntimeException second) {
@@ -111,7 +111,7 @@ public class AiChatServiceImpl implements AiChatService {
         CompletableFuture.runAsync(() -> {
             AtomicBoolean progressed = new AtomicBoolean(false);
             try {
-                runAgentStream(request, emitter, primary, progressed);
+                runAgentStream(request, emitter, primary, progressed, userId);
             } catch (Exception e) {
                 String msg = rootMessage(e);
                 // 已推过工具/回答时不再整段换模型重跑，避免 SSE 半截内容错乱
@@ -121,7 +121,7 @@ public class AiChatServiceImpl implements AiChatService {
                         && shouldRetryFallback(msg)) {
                     log.warn("AI agent primary failed, retry fallback {}", fallback);
                     try {
-                        runAgentStream(request, emitter, fallback, new AtomicBoolean(false));
+                        runAgentStream(request, emitter, fallback, new AtomicBoolean(false), userId);
                         return;
                     } catch (Exception e2) {
                         msg = rootMessage(e2);
@@ -136,11 +136,12 @@ public class AiChatServiceImpl implements AiChatService {
         return emitter;
     }
 
-    private AiChatResponseDto invokeChat(AiChatRequestDto request, String model, boolean allowCustomSystem) {
+    private AiChatResponseDto invokeChat(
+            AiChatRequestDto request, String model, boolean allowCustomSystem, Long userId) {
         if (allowCustomSystem && request.getSystemPrompt() != null && !request.getSystemPrompt().isBlank()) {
             return invokePlainChat(request, model);
         }
-        return invokeAgentChat(request, model);
+        return invokeAgentChat(request, model, userId);
     }
 
     /** 管理端拟稿等：无工具，自定义 system */
@@ -164,9 +165,9 @@ public class AiChatServiceImpl implements AiChatService {
         return dto;
     }
 
-    private AiChatResponseDto invokeAgentChat(AiChatRequestDto request, String model) {
+    private AiChatResponseDto invokeAgentChat(AiChatRequestDto request, String model, Long userId) {
         String memoryId = UUID.randomUUID().toString();
-        sessionStore.begin(memoryId, request.getCurrentLocation());
+        sessionStore.begin(memoryId, request.getCurrentLocation(), userId);
         try {
             String lastUser = seedMemory(memoryId, request);
             CitizenAssistant assistant = assistantFactory.assistant(model);
@@ -188,11 +189,14 @@ public class AiChatServiceImpl implements AiChatService {
             AiChatRequestDto request,
             SseEmitter emitter,
             String model,
-            AtomicBoolean progressed) throws Exception {
+            AtomicBoolean progressed,
+            Long userId) throws Exception {
         String memoryId = UUID.randomUUID().toString();
-        sessionStore.begin(memoryId, request.getCurrentLocation());
+        sessionStore.begin(memoryId, request.getCurrentLocation(), userId);
         AtomicInteger uiStep = new AtomicInteger(0);
         AtomicBoolean understood = new AtomicBoolean(false);
+        AtomicBoolean thinkingStarted = new AtomicBoolean(false);
+        AtomicBoolean thinkingMarkedDone = new AtomicBoolean(false);
         AtomicBoolean answerEmitted = new AtomicBoolean(false);
         AtomicReference<String> modelUsed = new AtomicReference<>(model);
         AtomicReference<Throwable> errorRef = new AtomicReference<>();
@@ -229,13 +233,30 @@ public class AiChatServiceImpl implements AiChatService {
                     })
                     .onPartialThinking(thinking -> {
                         if (thinking != null && thinking.text() != null && !thinking.text().isBlank()) {
+                            if (!thinkingStarted.getAndSet(true)) {
+                                if (!understood.getAndSet(true)) {
+                                    sendSafe(emitter, toChainStepJson(
+                                            uiStep.get(), "理解完成", "开始深度思考", "done"));
+                                }
+                                sendSafe(emitter, toChainStepJson(
+                                        uiStep.incrementAndGet(), "深度思考", "正在推理…", "thinking"));
+                            }
+                            progressed.set(true);
                             sendSafe(emitter, toStreamJson("reasoning", thinking.text(), null));
                         }
                     })
                     .onPartialResponse(token -> {
                         if (token != null && !token.isEmpty()) {
+                            if (thinkingStarted.get() && thinkingMarkedDone.compareAndSet(false, true)) {
+                                sendSafe(emitter, toChainStepJson(
+                                        uiStep.get(), "深度思考", "思考完成", "done"));
+                            }
                             if (!understood.getAndSet(true)) {
-                                sendSafe(emitter, toChainStepJson(uiStep.get(), "理解完成", "直接回答", "done"));
+                                sendSafe(emitter, toChainStepJson(
+                                        uiStep.get(),
+                                        "理解完成",
+                                        thinkingStarted.get() ? "思考完成，生成回复" : "直接回答",
+                                        "done"));
                             }
                             answerEmitted.set(true);
                             progressed.set(true);
@@ -247,11 +268,29 @@ public class AiChatServiceImpl implements AiChatService {
                             modelUsed.set(response.modelName());
                         }
                         if (response != null && response.aiMessage() != null) {
-                            String text = response.aiMessage().text();
+                            var aiMsg = response.aiMessage();
+                            // 部分网关只在最终包带回 thinking，补推到前端
+                            String thinkingText = aiMsg.thinking();
+                            if (thinkingText != null && !thinkingText.isBlank() && !thinkingStarted.get()) {
+                                thinkingStarted.set(true);
+                                if (!understood.getAndSet(true)) {
+                                    sendSafe(emitter, toChainStepJson(
+                                            uiStep.get(), "理解完成", "深度思考", "done"));
+                                }
+                                sendSafe(emitter, toChainStepJson(
+                                        uiStep.incrementAndGet(), "深度思考", "思考完成", "done"));
+                                chunkReasoning(emitter, thinkingText);
+                                progressed.set(true);
+                            }
+                            String text = aiMsg.text();
                             // 硅基/DeepSeek 在 tool 轮后常不吐 partial：只要还没推过 answer，就补发全文
                             if (text != null && !text.isBlank() && !answerEmitted.get()) {
                                 if (!understood.getAndSet(true)) {
-                                    sendSafe(emitter, toChainStepJson(uiStep.get(), "理解完成", "直接回答", "done"));
+                                    sendSafe(emitter, toChainStepJson(
+                                            uiStep.get(),
+                                            "理解完成",
+                                            thinkingStarted.get() ? "思考完成，生成回复" : "直接回答",
+                                            "done"));
                                 }
                                 sendSafe(emitter, toChainStepJson(
                                         uiStep.incrementAndGet(), "生成回复", "正在整理给你的说明…", "done"));
@@ -349,6 +388,14 @@ public class AiChatServiceImpl implements AiChatService {
         for (int i = 0; i < finalText.length(); i += chunk) {
             String piece = finalText.substring(i, Math.min(i + chunk, finalText.length()));
             sendSafe(emitter, toStreamJson("answer", piece, null));
+        }
+    }
+
+    private void chunkReasoning(SseEmitter emitter, String thinkingText) {
+        int chunk = 48;
+        for (int i = 0; i < thinkingText.length(); i += chunk) {
+            String piece = thinkingText.substring(i, Math.min(i + chunk, thinkingText.length()));
+            sendSafe(emitter, toStreamJson("reasoning", piece, null));
         }
     }
 

@@ -10,6 +10,7 @@ export interface ScenarioDto {
   isHistory?: boolean
   waitDays?: number
   hasVoted?: boolean
+  ongoing?: boolean
   date?: string
 }
 
@@ -29,6 +30,7 @@ export interface FeedbackListItemDto {
   time?: string
   address?: string
   imageUrl?: string
+  adminReply?: string
 }
 
 export interface FeedbackDetailDto extends FeedbackListItemDto {
@@ -60,7 +62,6 @@ export interface AiChatResponseDto {
 
 export interface StreetPhotoItem {
   id: number
-  userId?: number
   lng: number
   lat: number
   imageUrl: string

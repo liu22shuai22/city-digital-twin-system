@@ -3,7 +3,7 @@
     <header class="page-top">
       <div class="title-wrap">
         <h1 class="page-title">随手拍</h1>
-        <p class="page-sub">SegFormer 语义分割 · 街景舒适度</p>
+        <p class="page-sub">拍下街景，看看舒适度怎么样</p>
       </div>
       <button type="button" class="history-btn" @click="goToHistory">
         <van-icon name="records" size="16" />
@@ -39,10 +39,10 @@
         <div class="main-card">
           <div class="card-head">
             <p class="card-head-title">拍一张，读懂街道</p>
-            <p class="card-head-sub">绿视率 · 开敞度 · 围合度</p>
+            <p class="card-head-sub">自动识别绿视率、开敞度、围合度</p>
           </div>
 
-          <div class="flow-track">
+          <div class="flow-track" aria-hidden="true">
             <div
               v-for="(step, i) in flowSteps"
               :key="step.label"
@@ -65,6 +65,12 @@
             </div>
             <p class="capture-title">点击拍照</p>
             <p class="capture-hint">对准街道，保持画面稳定</p>
+            <div class="tips-inline in-capture">
+              <span v-for="tip in shootTips" :key="tip.text" class="tip-chip">
+                <van-icon :name="tip.icon" size="12" color="#1989fa" />
+                {{ tip.text }}
+              </span>
+            </div>
           </button>
 
           <button type="button" class="album-link" @click="openAlbum">
@@ -74,53 +80,12 @@
           </button>
         </div>
 
-        <section class="recent-section">
-          <div class="section-head">
-            <span class="section-title">我的街拍</span>
-            <button v-if="recentPhotos.length" type="button" class="section-link" @click="goToHistory">
-              全部 {{ photoCount }}
-            </button>
-          </div>
-
-          <div class="recent-scroll">
-            <button type="button" class="recent-add" @click="openCamera">
-              <van-icon name="plus" size="22" color="#1989fa" />
-              <span>拍一张</span>
-            </button>
-
-            <button
-              v-for="item in recentPhotos"
-              :key="item.id"
-              type="button"
-              class="recent-thumb"
-              @click="goToHistory"
-            >
-              <img :src="resolveMediaUrl(item.imageUrl)" alt="" loading="lazy" />
-              <span
-                v-if="item.status === 'pending'"
-                class="thumb-score pending"
-              >
-                分析中
-              </span>
-              <span
-                v-else-if="item.status === 'failed' || item.comfortScore == null"
-                class="thumb-score failed"
-              >
-                失败
-              </span>
-              <span v-else class="thumb-score" :class="getScoreLevel(item.comfortScore)">
-                {{ item.comfortScore }}
-              </span>
-            </button>
-          </div>
-        </section>
-
-        <div class="tips-inline">
-          <span v-for="tip in shootTips" :key="tip.text" class="tip-chip">
-            <van-icon :name="tip.icon" size="13" color="#1989fa" />
-            {{ tip.text }}
-          </span>
-        </div>
+        <PhotoRecentStrip
+          :photos="recentPhotos"
+          :photo-count="photoCount"
+          @open-camera="openCamera"
+          @go-history="goToHistory"
+        />
       </template>
 
       <!-- ── 分析中 / 预览 ── -->
@@ -154,62 +119,15 @@
       </template>
 
       <!-- ── 结果态 ── -->
-      <template v-if="analysisResult">
-        <div class="result-card">
-          <div class="result-photo-wrap">
-            <img v-if="selectedImage" :src="selectedImage" alt="" class="result-photo" />
-            <div
-              v-if="isAnalysisSuccess"
-              class="result-photo-mask"
-              :class="getScoreLevel(analysisResult.comfortScore!)"
-            />
-          </div>
-
-          <div v-if="isAnalysisSuccess" class="result-body">
-            <div class="score-dial-wrap">
-              <div
-                class="score-dial"
-                :class="getScoreLevel(analysisResult.comfortScore!)"
-                :style="{ '--score': analysisResult.comfortScore }"
-              >
-                <span class="dial-num">{{ analysisResult.comfortScore }}</span>
-                <span class="dial-label">舒适度</span>
-              </div>
-              <div class="score-meta">
-                <span class="score-level-tag" :class="getScoreLevel(analysisResult.comfortScore!)">
-                  {{ getScoreLevelText(analysisResult.comfortScore!) }}
-                </span>
-                <p class="score-quote">{{ analysisResult.evaluation || '暂无评价' }}</p>
-              </div>
-            </div>
-
-            <div class="metric-grid">
-              <div v-for="m in metricItems" :key="m.key" class="metric-cell">
-                <van-icon :name="m.icon" size="16" :color="m.color" />
-                <span class="metric-cell-val">{{ m.value }}%</span>
-                <span class="metric-cell-label">{{ m.label }}</span>
-                <div class="metric-cell-bar">
-                  <div class="metric-cell-fill" :class="m.barClass" :style="{ width: `${m.value}%` }" />
-                </div>
-              </div>
-            </div>
-
-            <div class="result-btns">
-              <van-button round plain hairline block @click="resetShoot">再拍一张</van-button>
-              <van-button round type="primary" block @click="goToHistory">查看全部街拍</van-button>
-            </div>
-          </div>
-
-          <div v-else class="result-failed">
-            <van-icon name="warning-o" size="40" color="#ff976a" />
-            <p class="failed-title">分析未成功</p>
-            <p class="failed-desc">{{ analysisResult.evaluation || '图片无法分析，请重新拍摄室外街景' }}</p>
-            <div class="result-btns">
-              <van-button round type="primary" block @click="resetShoot">重新拍摄</van-button>
-            </div>
-          </div>
-        </div>
-      </template>
+      <PhotoAnalysisResult
+        v-if="analysisResult"
+        :selected-image="selectedImage"
+        :result="analysisResult"
+        :success="isAnalysisSuccess"
+        :metric-items="metricItems"
+        @reset="resetShoot"
+        @go-history="goToHistory"
+      />
     </div>
 
     <!-- 隐藏：相册选图（无 capture，不走摄像头） -->
@@ -262,15 +180,17 @@ import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { uploadPhoto, getMyLocation, getMyPhotos, pollPhotoAnalysis } from '@/api/index'
 import type { StreetPhotoItem, StreetPhotoUploadResult } from '@/api/types'
-import { useLocation } from '@/composables/useLocationStore'
-import { resolveMediaUrl } from '@/utils/mediaUrl'
+import { storeToRefs } from 'pinia'
+import { useLocationStore } from '@/stores/location'
+import PhotoRecentStrip from '@/components/PhotoRecentStrip.vue'
+import PhotoAnalysisResult from '@/components/PhotoAnalysisResult.vue'
 
 const emit = defineEmits<{
   openCamera: []
 }>()
 
 const router = useRouter()
-const { currentLocation: sharedLocation } = useLocation()
+const { currentLocation: sharedLocation } = storeToRefs(useLocationStore())
 
 const flowSteps = [
   { icon: 'photograph', label: '拍摄' },
@@ -611,22 +531,8 @@ const loadRecentPhotos = async () => {
     photoCount.value = list?.length ?? 0
     recentPhotos.value = (list ?? []).slice(0, 8)
   } catch {
-    /* 静默 */
+    showToast('近期街拍加载失败')
   }
-}
-
-const getScoreLevel = (score: number) => {
-  if (score >= 70) return 'high'
-  if (score >= 50) return 'medium'
-  if (score >= 30) return 'low'
-  return 'critical'
-}
-
-const getScoreLevelText = (score: number) => {
-  if (score >= 70) return '很舒适'
-  if (score >= 50) return '较舒适'
-  if (score >= 30) return '一般'
-  return '需改善'
 }
 
 onMounted(() => {
@@ -780,20 +686,21 @@ onBeforeUnmount(() => {
 }
 
 .card-head {
-  padding: 16px 16px 12px;
-  background: linear-gradient(135deg, #1677e6, #4dabf7);
+  padding: 14px 16px 12px;
+  background: linear-gradient(135deg, #0a5fd4 0%, #1989fa 55%, #4dabf7 100%);
   color: #fff;
 }
 
 .card-head-title {
-  font-size: 17px;
+  margin: 0 0 4px;
+  font-size: 16px;
   font-weight: 700;
-  margin-bottom: 2px;
 }
 
 .card-head-sub {
+  margin: 0;
   font-size: 12px;
-  opacity: 0.88;
+  opacity: 0.9;
 }
 
 .flow-track {
@@ -916,6 +823,30 @@ onBeforeUnmount(() => {
 .capture-hint {
   font-size: 12px;
   color: #969799;
+  margin: 0 0 12px;
+}
+
+.tips-inline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tips-inline.in-capture {
+  margin-top: 2px;
+}
+
+.tip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #ecf5ff;
+  color: #3d6f99;
+  font-size: 11px;
+  line-height: 1;
 }
 
 .album-link {
@@ -924,51 +855,13 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 6px;
   width: calc(100% - 32px);
-  margin: 12px 16px 4px;
+  margin: 10px 16px 2px;
   padding: 10px 0;
   border: none;
   background: none;
   font-size: 13px;
   color: #646566;
   cursor: pointer;
-}
-
-/* 最近 */
-.recent-section {
-  margin-bottom: 12px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  padding: 0 2px;
-}
-
-.section-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #323233;
-}
-
-.section-link {
-  border: none;
-  background: none;
-  font-size: 13px;
-  color: var(--blue);
-  padding: 4px;
-}
-
-.recent-scroll {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.recent-scroll::-webkit-scrollbar {
-  display: none;
 }
 
 .hidden-file-input {
@@ -1060,105 +953,6 @@ onBeforeUnmount(() => {
   transform: scale(0.94);
 }
 
-.recent-add {
-  flex-shrink: 0;
-  width: 76px;
-  height: 76px;
-  border: 1.5px dashed #c8d8ee;
-  border-radius: 12px;
-  background: #fff;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--blue);
-}
-
-.recent-thumb {
-  position: relative;
-  flex-shrink: 0;
-  width: 76px;
-  height: 76px;
-  border: none;
-  border-radius: 12px;
-  overflow: hidden;
-  padding: 0;
-  box-shadow: 0 2px 8px rgba(15, 35, 80, 0.1);
-}
-
-.recent-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.thumb-score {
-  position: absolute;
-  bottom: 4px;
-  left: 4px;
-  padding: 1px 6px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 700;
-  color: #fff;
-}
-
-.thumb-score.high { background: var(--green); }
-.thumb-score.medium { background: var(--orange); }
-.thumb-score.low { background: var(--orange); }
-.thumb-score.critical { background: var(--red); }
-.thumb-score.failed {
-  background: #969799;
-  font-size: 10px;
-  padding: 0 4px;
-}
-
-.thumb-score.pending {
-  background: #1989fa;
-  font-size: 10px;
-  padding: 0 4px;
-}
-
-.result-failed {
-  padding: 28px 20px 24px;
-  text-align: center;
-}
-
-.failed-title {
-  margin: 12px 0 8px;
-  font-size: 18px;
-  font-weight: 700;
-  color: #323233;
-}
-
-.failed-desc {
-  margin: 0 0 20px;
-  font-size: 14px;
-  line-height: 1.6;
-  color: #646566;
-}
-
-.tips-inline {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.tip-chip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  border-radius: 16px;
-  background: #fff;
-  font-size: 11px;
-  color: #646566;
-  box-shadow: 0 1px 4px rgba(15, 35, 80, 0.06);
-}
-
 /* 分析中 */
 .work-card {
   background: #fff;
@@ -1242,151 +1036,5 @@ onBeforeUnmount(() => {
 
 .work-actions .van-button {
   flex: 1;
-}
-
-/* 结果 */
-.result-card {
-  border-radius: 16px;
-  overflow: hidden;
-  background: #fff;
-  box-shadow: 0 4px 24px rgba(15, 35, 80, 0.12);
-}
-
-.result-photo-wrap {
-  position: relative;
-  aspect-ratio: 16 / 10;
-  background: #323233;
-}
-
-.result-photo {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.result-photo-mask {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 40%, rgba(0, 0, 0, 0.35) 100%);
-}
-
-.result-photo-mask.high {
-  background: linear-gradient(180deg, transparent 40%, rgba(7, 193, 96, 0.4) 100%);
-}
-
-.result-body {
-  padding: 16px;
-}
-
-.score-dial-wrap {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.score-dial {
-  --score: 0;
-  width: 84px;
-  height: 84px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background:
-    radial-gradient(circle at center, #fff 58%, transparent 59%),
-    conic-gradient(var(--dial-color) calc(var(--score) * 3.6deg), #eef1f5 0);
-}
-
-.score-dial.high { --dial-color: var(--green); }
-.score-dial.medium { --dial-color: var(--orange); }
-.score-dial.low { --dial-color: var(--orange); }
-.score-dial.critical { --dial-color: var(--red); }
-
-.dial-num {
-  font-size: 28px;
-  font-weight: 800;
-  color: #323233;
-  line-height: 1;
-}
-
-.dial-label {
-  font-size: 10px;
-  color: #969799;
-  margin-top: 2px;
-}
-
-.score-level-tag {
-  display: inline-block;
-  padding: 4px 12px;
-  border-radius: 12px;
-  font-size: 14px;
-  font-weight: 700;
-  margin-bottom: 6px;
-}
-
-.score-level-tag.high { background: #e8f8ef; color: #07c160; }
-.score-level-tag.medium { background: #fff3e8; color: #e67e22; }
-.score-level-tag.low { background: #fff8e6; color: #f5a623; }
-.score-level-tag.critical { background: #ffeaea; color: var(--red); }
-
-.score-quote {
-  font-size: 13px;
-  color: #646566;
-  line-height: 1.55;
-}
-
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.metric-cell {
-  padding: 10px 8px;
-  border-radius: 12px;
-  background: #f7f8fa;
-  text-align: center;
-}
-
-.metric-cell-val {
-  display: block;
-  font-size: 18px;
-  font-weight: 700;
-  color: #323233;
-  margin: 4px 0 2px;
-}
-
-.metric-cell-label {
-  font-size: 10px;
-  color: #969799;
-}
-
-.metric-cell-bar {
-  height: 3px;
-  border-radius: 2px;
-  background: #ebedf0;
-  margin-top: 8px;
-  overflow: hidden;
-}
-
-.metric-cell-fill {
-  height: 100%;
-  border-radius: 2px;
-  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.metric-cell-fill.green { background: var(--green); }
-.metric-cell-fill.blue { background: var(--blue); }
-.metric-cell-fill.orange { background: var(--orange); }
-
-.result-btns {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 </style>

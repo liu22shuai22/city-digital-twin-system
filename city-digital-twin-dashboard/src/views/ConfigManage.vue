@@ -41,10 +41,8 @@
       <div class="left-panel">
         <!-- 分组选项卡 -->
         <el-tabs v-model="activeGroup" class="group-tabs" type="card">
-          <el-tab-pane label="⚖️ 权重配置" name="weight"></el-tab-pane>
-          <el-tab-pane label="🚶 步行参数" name="walk"></el-tab-pane>
-          <el-tab-pane label="📍 POI参数" name="poi"></el-tab-pane>
-          <el-tab-pane label="🎯 阈值配置" name="threshold"></el-tab-pane>
+          <el-tab-pane label="⚖️ 活力权重" name="weight"></el-tab-pane>
+          <el-tab-pane label="🚶 出行参数" name="walk"></el-tab-pane>
         </el-tabs>
 
         <!-- 搜索框 -->
@@ -83,13 +81,13 @@
               </template>
             </el-table-column>
             <el-table-column prop="configValue" label="当前值" min-width="280">
-              <template #default="{ row, $index }">
+              <template #default="{ row }">
                 <div class="value-cell">
                   <template v-if="sliderMode">
                     <div class="slider-container">
                       <el-slider
-                        :model-value="localValues[$index]"
-                        @update:model-value="(val) => updateLocalValue($index, val)"
+                        :model-value="localValuesByKey[row.configKey]"
+                        @update:model-value="(val: number) => updateLocalValue(row.configKey, val)"
                         :min="row.min || 0"
                         :max="row.max || 100"
                         :step="row.step || 1"
@@ -101,8 +99,8 @@
                   <template v-else>
                     <el-input-number
                       v-if="row.type === 'integer' || row.type === 'float'"
-                      :model-value="localValues[$index]"
-                      @update:model-value="(val) => updateLocalValue($index, val)"
+                      :model-value="localValuesByKey[row.configKey]"
+                      @update:model-value="(val: number | undefined) => updateLocalValue(row.configKey, val ?? 0)"
                       :min="row.min"
                       :max="row.max"
                       :step="row.step"
@@ -110,13 +108,13 @@
                     />
                     <el-input
                       v-else
-                      :model-value="localValues[$index]"
-                      @update:model-value="(val) => updateLocalValue($index, val)"
+                      :model-value="String(localValuesByKey[row.configKey] ?? '')"
+                      @update:model-value="(val: string) => updateLocalValue(row.configKey, val)"
                       class="inline-input"
                     />
                   </template>
                   <span v-if="row.unit" class="value-unit">{{ row.unit }}</span>
-                  <span v-if="hasLocalChange(row, $index)" class="changed-badge">
+                  <span v-if="hasLocalChange(row)" class="changed-badge">
                     <el-icon><Clock /></el-icon>
                     待保存
                   </span>
@@ -134,13 +132,13 @@
               </template>
             </el-table-column>
             <el-table-column label="操作" width="100">
-              <template #default="{ row, $index }">
+              <template #default="{ row }">
                 <div class="action-cell">
                   <el-button 
                     link 
                     size="small" 
-                    @click="resetRow($index)"
-                    :disabled="!hasLocalChange(row, $index)"
+                    @click="resetRow(row)"
+                    :disabled="!hasLocalChange(row)"
                     class="reset-btn"
                     title="重置为默认"
                   >
@@ -219,7 +217,7 @@
               />
               <!-- 轴线 -->
               <line 
-                v-for="(axis, index) in vitalityAxes" 
+                v-for="(_, index) in vitalityAxes" 
                 :key="'axis-' + index"
                 x1="110" y1="110"
                 :x2="getAxisPoint(index).x"
@@ -241,7 +239,7 @@
               >{{ axis.label }}</text>
               <!-- 数值标签 -->
               <text 
-                v-for="(axis, index) in vitalityAxes" 
+                v-for="(_, index) in vitalityAxes" 
                 :key="'value-' + index"
                 :x="getValuePoint(index).x"
                 :y="getValuePoint(index).y"
@@ -259,8 +257,8 @@
                 <span v-if="isGreenChanged" class="card-pulse"></span>
               </div>
               <div class="card-content">
-                <span class="card-label">绿地覆盖率</span>
-                <span class="card-value">{{ vitalityData.greenRatio }}%</span>
+                <span class="card-label">绿视率权重</span>
+                <span class="card-value">{{ formatWeightPercent('vitality.weight.green') }}</span>
               </div>
               <div v-if="isGreenChanged" class="card-change">
                 <span :class="greenChangeClass">{{ greenChangeText }}</span>
@@ -272,8 +270,8 @@
                 <span v-if="isWalkChanged" class="card-pulse"></span>
               </div>
               <div class="card-content">
-                <span class="card-label">步行友好度</span>
-                <span class="card-value">{{ vitalityData.walkIndex }}分</span>
+                <span class="card-label">步行速度</span>
+                <span class="card-value">{{ getConfigNumber('walk.speed', 1.3) }} m/s</span>
               </div>
               <div v-if="isWalkChanged" class="card-change">
                 <span :class="walkChangeClass">{{ walkChangeText }}</span>
@@ -285,8 +283,8 @@
                 <span v-if="isPoiChanged" class="card-pulse"></span>
               </div>
               <div class="card-content">
-                <span class="card-label">POI密度</span>
-                <span class="card-value">{{ vitalityData.poiDensity }}%</span>
+                <span class="card-label">POI 混合度</span>
+                <span class="card-value">{{ formatWeightPercent('vitality.weight.poi_mix') }}</span>
               </div>
               <div v-if="isPoiChanged" class="card-change">
                 <span :class="poiChangeClass">{{ poiChangeText }}</span>
@@ -298,8 +296,8 @@
                 <span v-if="isComfortChanged" class="card-pulse"></span>
               </div>
               <div class="card-content">
-                <span class="card-label">综合舒适度</span>
-                <span class="card-value">{{ vitalityData.comfortScore }}分</span>
+                <span class="card-label">开敞度权重</span>
+                <span class="card-value">{{ formatWeightPercent('vitality.weight.openness') }}</span>
               </div>
               <div v-if="isComfortChanged" class="card-change">
                 <span :class="comfortChangeClass">{{ comfortChangeText }}</span>
@@ -311,7 +309,7 @@
           <div class="city-grid-panel">
             <div class="panel-subheader">
               <span class="subheader-icon">🏘️</span>
-              <span class="subheader-title">城市微观模拟</span>
+              <span class="subheader-title">权重分布示意</span>
             </div>
             <div class="city-grid">
               <div 
@@ -610,8 +608,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, reactive } from 'vue'
-import { getConfigs, updateConfig } from '@/api/admin'
+import { ref, computed, onMounted } from 'vue'
+import { getConfigs, updateConfig, getConfigHistory, resetConfigs } from '@/api/admin'
 import type { SysConfigRow } from '@/api/types'
 import { ElMessage } from 'element-plus'
 import {
@@ -672,7 +670,7 @@ interface GridCell {
 // 状态
 const loading = ref(false)
 const tableData = ref<ConfigRow[]>([])
-const localValues = ref<(number | string)[]>([])
+const localValuesByKey = ref<Record<string, number | string>>({})
 const activeGroup = ref('weight')
 const searchKeyword = ref('')
 const sliderMode = ref(false)
@@ -683,24 +681,61 @@ const hoveredRow = ref<ConfigRow | null>(null)
 const resetConfirmCode = ref('')
 const historyKeyword = ref('')
 
-// 活力指标配置
+// 雷达图维度（与 sys_config 实际字段对应）
 const vitalityAxes = [
-  { label: '绿地率', key: 'greenWeight' },
-  { label: '步行指数', key: 'walkWeight' },
-  { label: 'POI密度', key: 'poiWeight' },
-  { label: '舒适度', key: 'comfortScore' },
-  { label: '交通流量', key: 'trafficWeight' },
-  { label: '人口密度', key: 'populationWeight' },
+  { label: '绿视率', key: 'vitality.weight.green' },
+  { label: '开敞度', key: 'vitality.weight.openness' },
+  { label: 'POI混合', key: 'vitality.weight.poi_mix' },
+  { label: '签到热度', key: 'vitality.weight.sign' },
+  { label: '围合度', key: 'vitality.weight.enclosure' },
+  { label: '步行速度', key: 'walk.speed' },
 ]
 
-// 模拟变更记录
-const recentChanges = ref<ChangeRecord[]>([
-  { name: '绿地率权重', oldValue: 0.2, newValue: 0.25, author: 'Admin', time: new Date(Date.now() - 30 * 60 * 1000) },
-  { name: '平均步行速度', oldValue: 4, newValue: 4.5, author: 'System', time: new Date(Date.now() - 2 * 60 * 60 * 1000) },
-  { name: 'POI密度阈值', oldValue: 40, newValue: 50, author: 'Admin', time: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-  { name: '步行可达半径', oldValue: 500, newValue: 800, author: 'Admin', time: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) },
-  { name: '交通流量权重', oldValue: 0.2, newValue: 0.15, author: 'Admin', time: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) },
-])
+// 变更记录（来自后端 admin_operation_log）
+const recentChanges = ref<ChangeRecord[]>([])
+
+const DEFAULT_CONFIG_VALUES: Record<string, number> = {
+  'vitality.weight.green': 0.3,
+  'vitality.weight.openness': 0.15,
+  'vitality.weight.poi_mix': 0.2,
+  'vitality.weight.sign': 0.2,
+  'vitality.weight.enclosure': 0.15,
+  'walk.speed': 1.3,
+  'walk.max_minutes': 15,
+}
+
+const getConfigNumber = (configKey: string, fallback = 0): number => {
+  const raw = localValuesByKey.value[configKey]
+  if (raw !== undefined) {
+    const parsed = parseFloat(String(raw))
+    if (!isNaN(parsed)) return parsed
+  }
+  const row = tableData.value.find((r) => r.configKey === configKey)
+  if (row) {
+    const parsed = parseFloat(String(row.configValue))
+    if (!isNaN(parsed)) return parsed
+  }
+  return fallback
+}
+
+const formatWeightPercent = (configKey: string): string => {
+  return `${Math.round(getConfigNumber(configKey, 0) * 100)}%`
+}
+
+const toRadarPercent = (configKey: string, fallback: number): number => {
+  const value = getConfigNumber(configKey, fallback)
+  if (configKey === 'walk.speed') {
+    return Math.min(100, Math.round((value / 2.6) * 100))
+  }
+  if (configKey === 'walk.max_minutes') {
+    return Math.min(100, Math.round((value / 30) * 100))
+  }
+  return Math.min(100, Math.round(value * 100))
+}
+
+const radarValues = computed(() =>
+  vitalityAxes.map((axis) => toRadarPercent(axis.key, DEFAULT_CONFIG_VALUES[axis.key] ?? 0))
+)
 
 // 计算属性
 const filteredData = computed(() => {
@@ -718,19 +753,19 @@ const filteredData = computed(() => {
 
 const localChanges = computed(() => {
   const changes: LocalChange[] = []
-  filteredData.value.forEach((row, index) => {
+  tableData.value.forEach((row, index) => {
     const original = parseFloat(String(row.configValue))
-    const current = parseFloat(String(localValues.value[index]))
+    const current = parseFloat(String(localValuesByKey.value[row.configKey] ?? row.configValue))
     if (!isNaN(original) && !isNaN(current) && original !== current) {
-      const diff = ((current - original) / original * 100).toFixed(1)
+      const diff = original === 0 ? '100' : ((Math.abs(current - original) / Math.abs(original)) * 100).toFixed(1)
       changes.push({
         index,
         key: row.configKey,
         name: row.name || row.configKey,
         oldValue: original,
         newValue: current,
-        change: Math.abs(parseFloat(diff)) + '%',
-        changeType: current > original ? 'increase' : 'decrease'
+        change: `${diff}%`,
+        changeType: current > original ? 'increase' : 'decrease',
       })
     }
   })
@@ -740,45 +775,11 @@ const localChanges = computed(() => {
 const increasedCount = computed(() => localChanges.value.filter(c => c.changeType === 'increase').length)
 const decreasedCount = computed(() => localChanges.value.filter(c => c.changeType === 'decrease').length)
 
-const vitalityData = computed(() => {
-  const getWeight = (key: string) => {
-    const item = tableData.value.find(i => i.configKey === key)
-    if (item) {
-      const index = tableData.value.indexOf(item)
-      return parseFloat(String(localValues.value[index] || item.configValue))
-    }
-    return 0.2
-  }
-
-  const greenWeight = getWeight('greenWeight') || 0.2
-  const walkWeight = getWeight('walkWeight') || 0.2
-  const poiWeight = getWeight('poiWeight') || 0.15
-  const trafficWeight = getWeight('trafficWeight') || 0.15
-  const populationWeight = getWeight('populationWeight') || 0.25
-
-  return {
-    greenRatio: Math.round(35 + greenWeight * 30),
-    walkIndex: Math.round(60 + walkWeight * 25),
-    poiDensity: Math.round(40 + poiWeight * 40),
-    comfortScore: Math.round(65 + (greenWeight + walkWeight) * 15),
-    trafficFlow: Math.round(50 + trafficWeight * 20),
-    populationDensity: Math.round(55 + populationWeight * 25),
-  }
-})
-
 const dataPoints = computed(() => {
   const centerX = 110
   const centerY = 110
   const radius = 90
-  const values = [
-    vitalityData.value.greenRatio,
-    vitalityData.value.walkIndex,
-    vitalityData.value.poiDensity,
-    vitalityData.value.comfortScore,
-    vitalityData.value.trafficFlow,
-    vitalityData.value.populationDensity,
-  ]
-  return values.map((value, index) => {
+  return radarValues.value.map((value, index) => {
     const angle = (Math.PI * 2 * index) / 6 - Math.PI / 2
     const x = centerX + radius * (value / 100) * Math.cos(angle)
     const y = centerY + radius * (value / 100) * Math.sin(angle)
@@ -787,90 +788,73 @@ const dataPoints = computed(() => {
 })
 
 const cityGrid = computed(() => {
-  const greenWeight = parseFloat(String(localValues.value[0]) || '0.25')
-  const poiWeight = parseFloat(String(localValues.value[2]) || '0.15')
-  
+  const green = getConfigNumber('vitality.weight.green', 0.3)
+  const poi = getConfigNumber('vitality.weight.poi_mix', 0.2)
+  const openness = getConfigNumber('vitality.weight.openness', 0.15)
   const grid: GridCell[] = []
   const gridSize = 25
-  
+
   for (let i = 0; i < gridSize; i++) {
-    const rand = Math.random()
+    const t = ((i * 17 + 3) % 100) / 100
     let type: GridCell['type'] = 'empty'
-    let intensity = 0.6
-    
-    if (rand < greenWeight * 0.8) {
+    let intensity = 0.55
+
+    if (t < green * 0.9) {
       type = 'green'
-      intensity = 0.6 + Math.random() * 0.4
-    } else if (rand < greenWeight * 0.8 + 0.3) {
-      type = 'building'
-      intensity = 0.5 + Math.random() * 0.3
-    } else if (rand < greenWeight * 0.8 + 0.45) {
+      intensity = 0.65 + t * 0.3
+    } else if (t < green * 0.9 + openness * 0.45) {
       type = 'road'
-      intensity = 0.7 + Math.random() * 0.3
-    } else if (rand < greenWeight * 0.8 + 0.45 + poiWeight) {
+      intensity = 0.72
+    } else if (t < green * 0.9 + openness * 0.45 + 0.22) {
+      type = 'building'
+      intensity = 0.58
+    } else if (t < green * 0.9 + openness * 0.45 + 0.22 + poi) {
       type = 'poi'
-      intensity = 0.8 + Math.random() * 0.2
+      intensity = 0.82
     }
-    
-    grid.push({ type, intensity })
+
+    grid.push({ type, intensity: Math.min(1, intensity) })
   }
-  
+
   return grid
 })
 
-const isGreenChanged = computed(() => localChanges.value.some(c => c.key === 'greenWeight'))
-const isWalkChanged = computed(() => localChanges.value.some(c => c.key === 'walkWeight'))
-const isPoiChanged = computed(() => localChanges.value.some(c => c.key === 'poiWeight'))
-const isComfortChanged = computed(() => isGreenChanged.value || isWalkChanged.value)
+const isGreenChanged = computed(() =>
+  localChanges.value.some((c) => c.key === 'vitality.weight.green')
+)
+const isWalkChanged = computed(() =>
+  localChanges.value.some((c) => c.key === 'walk.speed' || c.key === 'walk.max_minutes')
+)
+const isPoiChanged = computed(() =>
+  localChanges.value.some((c) => c.key === 'vitality.weight.poi_mix')
+)
+const isComfortChanged = computed(() =>
+  localChanges.value.some((c) => c.key === 'vitality.weight.openness' || c.key === 'vitality.weight.enclosure')
+)
 
-const greenChangeText = computed(() => {
-  const change = localChanges.value.find(c => c.key === 'greenWeight')
-  return change ? (change.changeType === 'increase' ? '↑ 提升中' : '↓ 下降中') : ''
-})
+const changeTextFor = (keys: string[]) => {
+  const change = localChanges.value.find((c) => keys.includes(c.key))
+  if (!change) return ''
+  return change.changeType === 'increase' ? '↑ 提升中' : '↓ 下降中'
+}
 
-const greenChangeClass = computed(() => {
-  const change = localChanges.value.find(c => c.key === 'greenWeight')
+const changeClassFor = (keys: string[]) => {
+  const change = localChanges.value.find((c) => keys.includes(c.key))
   return change?.changeType || ''
-})
+}
 
-const walkChangeText = computed(() => {
-  const change = localChanges.value.find(c => c.key === 'walkWeight')
-  return change ? (change.changeType === 'increase' ? '↑ 提升中' : '↓ 下降中') : ''
-})
-
-const walkChangeClass = computed(() => {
-  const change = localChanges.value.find(c => c.key === 'walkWeight')
-  return change?.changeType || ''
-})
-
-const poiChangeText = computed(() => {
-  const change = localChanges.value.find(c => c.key === 'poiWeight')
-  return change ? (change.changeType === 'increase' ? '↑ 提升中' : '↓ 下降中') : ''
-})
-
-const poiChangeClass = computed(() => {
-  const change = localChanges.value.find(c => c.key === 'poiWeight')
-  return change?.changeType || ''
-})
-
-const comfortChangeText = computed(() => {
-  if (isGreenChanged.value || isWalkChanged.value) {
-    const greenUp = localChanges.value.find(c => c.key === 'greenWeight')?.changeType === 'increase'
-    const walkUp = localChanges.value.find(c => c.key === 'walkWeight')?.changeType === 'increase'
-    if (greenUp || walkUp) return '↑ 提升中'
-    return '↓ 下降中'
-  }
-  return ''
-})
-
-const comfortChangeClass = computed(() => {
-  if (isGreenChanged.value || isWalkChanged.value) {
-    const greenUp = localChanges.value.find(c => c.key === 'greenWeight')?.changeType === 'increase'
-    const walkUp = localChanges.value.find(c => c.key === 'walkWeight')?.changeType === 'increase'
-    return (greenUp || walkUp) ? 'increase' : 'decrease'
-  }
-  return ''
-})
+const greenChangeText = computed(() => changeTextFor(['vitality.weight.green']))
+const greenChangeClass = computed(() => changeClassFor(['vitality.weight.green']))
+const walkChangeText = computed(() => changeTextFor(['walk.speed', 'walk.max_minutes']))
+const walkChangeClass = computed(() => changeClassFor(['walk.speed', 'walk.max_minutes']))
+const poiChangeText = computed(() => changeTextFor(['vitality.weight.poi_mix']))
+const poiChangeClass = computed(() => changeClassFor(['vitality.weight.poi_mix']))
+const comfortChangeText = computed(() =>
+  changeTextFor(['vitality.weight.openness', 'vitality.weight.enclosure'])
+)
+const comfortChangeClass = computed(() =>
+  changeClassFor(['vitality.weight.openness', 'vitality.weight.enclosure'])
+)
 
 const lastChangeTime = computed(() => {
   if (recentChanges.value.length === 0) return '从未修改'
@@ -894,6 +878,21 @@ const filteredHistory = computed(() => {
 })
 
 // 方法
+const loadConfigHistory = async () => {
+  try {
+    const list = await getConfigHistory()
+    recentChanges.value = (list || []).map((item) => ({
+      name: formatName(item.configKey),
+      oldValue: parseFloat(item.oldValue) || 0,
+      newValue: parseFloat(item.newValue) || 0,
+      author: item.modifyBy || 'Admin',
+      time: new Date(item.modifyTime),
+    }))
+  } catch {
+    recentChanges.value = []
+  }
+}
+
 const fetchData = async () => {
   loading.value = true
   try {
@@ -906,14 +905,19 @@ const fetchData = async () => {
       if (!config.name) config.name = formatName(config.configKey)
       if (!config.description) config.description = getDescription(config.configKey)
       if (!config.impact) config.impact = getImpact(config.configKey)
+      if (config.defaultValue == null && DEFAULT_CONFIG_VALUES[config.configKey] != null) {
+        config.defaultValue = DEFAULT_CONFIG_VALUES[config.configKey]
+      }
       config.min = getMin(config)
       config.max = getMax(config)
       config.step = getStep(config)
+      if (!config.unit) config.unit = getUnitForKey(config.configKey)
       return config
     })
     syncLocalValues()
   } catch {
-    tableData.value = mockData
+    ElMessage.error('加载配置失败，请确认后端已启动')
+    tableData.value = []
     syncLocalValues()
   } finally {
     loading.value = false
@@ -921,10 +925,12 @@ const fetchData = async () => {
 }
 
 const syncLocalValues = () => {
-  localValues.value = filteredData.value.map(row => {
+  const next: Record<string, number | string> = { ...localValuesByKey.value }
+  tableData.value.forEach((row) => {
     const numValue = parseFloat(row.configValue)
-    return isNaN(numValue) ? row.configValue : numValue
+    next[row.configKey] = isNaN(numValue) ? row.configValue : numValue
   })
+  localValuesByKey.value = next
 }
 
 const inferType = (value: string): string => {
@@ -954,6 +960,13 @@ const inferCategory = (group: string): string => {
 
 const formatName = (key: string): string => {
   const names: Record<string, string> = {
+    'vitality.weight.green': '绿视率权重',
+    'vitality.weight.openness': '开敞度权重',
+    'vitality.weight.poi_mix': 'POI混合度权重',
+    'vitality.weight.sign': '签到热度权重',
+    'vitality.weight.enclosure': '围合度权重',
+    'walk.speed': '步行速度',
+    'walk.max_minutes': '15分钟生活圈阈值',
     greenWeight: '绿地率权重',
     walkWeight: '步行友好权重',
     poiWeight: 'POI密度权重',
@@ -972,6 +985,13 @@ const formatName = (key: string): string => {
 
 const getDescription = (key: string): string => {
   const descriptions: Record<string, string> = {
+    'vitality.weight.green': '街景绿视率在综合活力评分中的权重，影响生态与宜居维度',
+    'vitality.weight.openness': '街景开敞度权重，反映空间通透感与视觉舒适度',
+    'vitality.weight.poi_mix': 'POI 功能混合度权重，衡量商业与生活服务多样性',
+    'vitality.weight.sign': '市民签到热度权重，反映真实人流活跃度',
+    'vitality.weight.enclosure': '空间围合度权重，过高围合可能降低步行体验',
+    'walk.speed': '步行可达性计算中的平均步行速度，用于估算出行时间',
+    'walk.max_minutes': '15分钟生活圈判定阈值，超过此时长的设施不计入可达范围',
     greenWeight: '城市绿地覆盖率在综合评估中的权重占比，影响城市生态评分和宜居指数',
     walkWeight: '步行便利性在综合评估中的权重占比，影响出行便利度和低碳出行率',
     poiWeight: '兴趣点密度在综合评估中的权重占比，影响商业活跃度和城市吸引力',
@@ -990,6 +1010,13 @@ const getDescription = (key: string): string => {
 
 const getImpact = (key: string): string[] => {
   const impacts: Record<string, string[]> = {
+    'vitality.weight.green': ['道路活力评分', '绿视率热力图', '宜居推荐'],
+    'vitality.weight.openness': ['道路活力评分', '舒适度评估', '街景分析'],
+    'vitality.weight.poi_mix': ['商业活跃度', '生活圈丰富度', '活力评分'],
+    'vitality.weight.sign': ['真实人流热度', '活力评分', '热点识别'],
+    'vitality.weight.enclosure': ['步行体验', '安全感评估', '活力评分'],
+    'walk.speed': ['可达性计算', '生活圈半径', '路径规划'],
+    'walk.max_minutes': ['15分钟生活圈', '设施覆盖分析', '公平性报告'],
     greenWeight: ['城市活力评分', '宜居指数', '绿色空间评估', '生态环境'],
     walkWeight: ['出行便利度', '低碳出行率', '城市活力评分', '健康指数'],
     poiWeight: ['商业活跃度', '城市吸引力', '活力评分', '消费指数'],
@@ -1020,30 +1047,29 @@ const getFormula = (key: string): string => {
 }
 
 const getMin = (config: ConfigRow): number => {
+  if (config.configKey.startsWith('vitality.weight.')) return 0
+  if (config.configKey === 'walk.speed') return 0.5
+  if (config.configKey === 'walk.max_minutes') return 5
   if (config.type === 'integer') return 0
   if (config.type === 'float') return 0
-  if (config.configKey.includes('threshold')) return 0
-  if (config.configKey.includes('speed')) return 2
-  if (config.configKey.includes('radius')) return 200
-  if (config.configKey.includes('delay')) return 10
   return 0
 }
 
 const getMax = (config: ConfigRow): number => {
+  if (config.configKey.startsWith('vitality.weight.')) return 1
+  if (config.configKey === 'walk.speed') return 3
+  if (config.configKey === 'walk.max_minutes') return 60
   if (config.type === 'integer') return 100
   if (config.type === 'float') return 1
-  if (config.configKey.includes('threshold')) return 100
-  if (config.configKey.includes('speed')) return 8
-  if (config.configKey.includes('radius')) return 2000
-  if (config.configKey.includes('delay')) return 120
   return 100
 }
 
 const getStep = (config: ConfigRow): number => {
+  if (config.configKey.startsWith('vitality.weight.')) return 0.01
+  if (config.configKey === 'walk.speed') return 0.1
+  if (config.configKey === 'walk.max_minutes') return 1
   if (config.type === 'integer') return 1
   if (config.type === 'float') return 0.01
-  if (config.configKey.includes('radius')) return 50
-  if (config.configKey.includes('delay')) return 5
   return 1
 }
 
@@ -1077,28 +1103,25 @@ const getCategoryClass = (category?: string): string => {
   return classes[category || ''] || ''
 }
 
-const getRowClassName = ({ row, $index }: { row: ConfigRow; $index: number }) => {
-  const classes: string[] = []
-  if (hasLocalChange(row, $index)) classes.push('modified-row')
-  return classes.join(' ')
+const getRowClassName = ({ row }: { row: ConfigRow; $index: number }) => {
+  return hasLocalChange(row) ? 'modified-row' : ''
 }
 
-const hasLocalChange = (row: ConfigRow, index: number): boolean => {
+const hasLocalChange = (row: ConfigRow): boolean => {
   const original = parseFloat(String(row.configValue))
-  const current = parseFloat(String(localValues.value[index]))
+  const current = parseFloat(String(localValuesByKey.value[row.configKey] ?? row.configValue))
   return !isNaN(original) && !isNaN(current) && original !== current
 }
 
-const updateLocalValue = (index: number, value: number | string) => {
-  localValues.value[index] = value
+const updateLocalValue = (configKey: string, value: number | string) => {
+  localValuesByKey.value = { ...localValuesByKey.value, [configKey]: value }
 }
 
-const resetRow = (index: number) => {
-  const row = filteredData.value[index]
-  if (row) {
-    localValues.value[index] = parseFloat(String(row.configValue)) || row.configValue
-    ElMessage.success('已重置为当前值')
-  }
+const resetRow = (row: ConfigRow) => {
+  const fallback = row.defaultValue ?? DEFAULT_CONFIG_VALUES[row.configKey]
+  const resetValue = fallback != null ? fallback : parseFloat(String(row.configValue)) || row.configValue
+  localValuesByKey.value = { ...localValuesByKey.value, [row.configKey]: resetValue }
+  ElMessage.success('已重置为默认值')
 }
 
 const cancelAllChanges = () => {
@@ -1107,7 +1130,7 @@ const cancelAllChanges = () => {
 }
 
 const handleSearch = () => {
-  syncLocalValues()
+  // 搜索仅过滤展示，不重置本地编辑值
 }
 
 const handleRowHover = ({ row }: { row: ConfigRow }) => {
@@ -1175,16 +1198,8 @@ const getValuePoint = (index: number) => {
   const centerX = 110
   const centerY = 110
   const radius = 90
-  const values = [
-    vitalityData.value.greenRatio,
-    vitalityData.value.walkIndex,
-    vitalityData.value.poiDensity,
-    vitalityData.value.comfortScore,
-    vitalityData.value.trafficFlow,
-    vitalityData.value.populationDensity,
-  ]
+  const value = radarValues.value[index] || 0
   const angle = (Math.PI * 2 * index) / 6 - Math.PI / 2
-  const value = values[index] || 0
   return {
     x: centerX + radius * (value / 100) * Math.cos(angle),
     y: centerY + radius * (value / 100) * Math.sin(angle) - 8,
@@ -1192,15 +1207,7 @@ const getValuePoint = (index: number) => {
 }
 
 const getAxisValue = (index: number): number => {
-  const values = [
-    vitalityData.value.greenRatio,
-    vitalityData.value.walkIndex,
-    vitalityData.value.poiDensity,
-    vitalityData.value.comfortScore,
-    vitalityData.value.trafficFlow,
-    vitalityData.value.populationDensity,
-  ]
-  return values[index] || 0
+  return radarValues.value[index] || 0
 }
 
 const getLabelAnchor = (index: number): string => {
@@ -1237,9 +1244,16 @@ const formatHistoryTime = (date: Date) => {
   return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
+const getUnitForKey = (key: string): string => {
+  if (key.startsWith('vitality.weight.')) return ''
+  if (key === 'walk.speed') return ' m/s'
+  if (key === 'walk.max_minutes') return ' 分钟'
+  return ''
+}
+
 const getUnit = (key: string): string => {
-  const row = tableData.value.find(r => r.configKey === key)
-  return row?.unit || ''
+  const row = tableData.value.find((r) => r.configKey === key)
+  return row?.unit || getUnitForKey(key)
 }
 
 const openSaveModal = () => {
@@ -1262,15 +1276,10 @@ const confirmSave = async () => {
         row.modifiedAt = new Date().toISOString()
       }
     })
-    
-    recentChanges.value.unshift({
-      name: localChanges.value[0]?.name || '配置',
-      oldValue: localChanges.value[0]?.oldValue || 0,
-      newValue: localChanges.value[0]?.newValue || 0,
-      author: 'Admin',
-      time: new Date(),
-    })
-    
+
+    syncLocalValues()
+    await loadConfigHistory()
+
     showSaveModal.value = false
     ElMessage.success('配置保存成功，已同步到城市计算引擎')
   } catch {
@@ -1278,15 +1287,17 @@ const confirmSave = async () => {
   }
 }
 
-const confirmReset = () => {
-  if (resetConfirmCode.value === 'RESET') {
-    tableData.value.forEach(row => {
-      row.configValue = String(row.defaultValue || 0)
-    })
-    syncLocalValues()
+const confirmReset = async () => {
+  if (resetConfirmCode.value !== 'RESET') return
+  try {
+    await resetConfigs()
+    await fetchData()
+    await loadConfigHistory()
     showResetModal.value = false
     resetConfirmCode.value = ''
     ElMessage.success('已恢复所有配置为默认值')
+  } catch {
+    ElMessage.error('重置失败，请重试')
   }
 }
 
@@ -1302,34 +1313,9 @@ const exportConfigs = () => {
   ElMessage.success('导出成功')
 }
 
-// 监听分组切换
-watch(activeGroup, () => {
-  syncLocalValues()
-})
-
-// 监听搜索
-watch(searchKeyword, () => {
-  syncLocalValues()
-})
-
-// Mock数据
-const mockData: ConfigRow[] = [
-  { id: '1', configKey: 'greenWeight', configValue: '0.25', type: 'float', defaultValue: 0.2, min: 0, max: 1, step: 0.01, group: 'weight', category: '权重指标', name: '绿地率权重', description: '城市绿地覆盖率在综合评估中的权重占比', impact: ['城市活力评分', '宜居指数', '绿色空间评估', '生态环境'] },
-  { id: '2', configKey: 'walkWeight', configValue: '0.2', type: 'float', defaultValue: 0.2, min: 0, max: 1, step: 0.01, group: 'weight', category: '权重指标', name: '步行友好权重', description: '步行便利性在综合评估中的权重占比', impact: ['出行便利度', '低碳出行率', '城市活力评分', '健康指数'] },
-  { id: '3', configKey: 'poiWeight', configValue: '0.15', type: 'float', defaultValue: 0.15, min: 0, max: 1, step: 0.01, group: 'weight', category: '权重指标', name: 'POI密度权重', description: '兴趣点密度在综合评估中的权重占比', impact: ['商业活跃度', '城市吸引力', '活力评分', '消费指数'] },
-  { id: '4', configKey: 'trafficWeight', configValue: '0.15', type: 'float', defaultValue: 0.2, min: 0, max: 1, step: 0.01, group: 'weight', category: '权重指标', name: '交通流量权重', description: '交通流量在综合评估中的权重占比', impact: ['拥堵指数', '通行效率', '城市运行', '碳排放'] },
-  { id: '5', configKey: 'populationWeight', configValue: '0.25', type: 'float', defaultValue: 0.25, min: 0, max: 1, step: 0.01, group: 'weight', category: '权重指标', name: '人口密度权重', description: '人口密度在综合评估中的权重占比', impact: ['服务需求', '资源分配', '城市规划', '设施布局'] },
-  { id: '6', configKey: 'walkSpeed', configValue: '4.5', type: 'float', defaultValue: 4, unit: 'km/h', min: 2, max: 8, step: 0.1, group: 'walk', category: '出行参数', name: '平均步行速度', description: '市民平均步行速度', impact: ['可达性计算', '路径规划', '出行时间预估', '导航服务'] },
-  { id: '7', configKey: 'walkRadius', configValue: '800', type: 'integer', defaultValue: 500, unit: 'm', min: 200, max: 2000, step: 50, group: 'walk', category: '出行参数', name: '步行可达半径', description: '市民日常步行可达范围', impact: ['服务覆盖范围', '设施布局', '可达性分析', '生活圈评估'] },
-  { id: '8', configKey: 'crossingDelay', configValue: '30', type: 'integer', defaultValue: 45, unit: 's', min: 10, max: 120, step: 5, group: 'walk', category: '出行参数', name: '路口等待时间', description: '平均路口等待时间', impact: ['出行时间', '步行体验', '路径选择', '路口优化'] },
-  { id: '9', configKey: 'poiDensityThreshold', configValue: '50', type: 'integer', defaultValue: 40, unit: '个/km²', min: 10, max: 200, step: 5, group: 'poi', category: '商业指标', name: 'POI密度阈值', description: '判定为高密度区域的POI数量阈值', impact: ['区域分类', '热点识别', '商业分析', '选址决策'] },
-  { id: '10', configKey: 'poiCategoryWeight', configValue: '0.8', type: 'float', defaultValue: 1, min: 0.1, max: 2, step: 0.1, group: 'poi', category: '商业指标', name: 'POI分类权重', description: '不同类型POI的重要性权重', impact: ['POI评分', '推荐排序', '服务质量', '搜索推荐'] },
-  { id: '11', configKey: 'comfortThreshold', configValue: '75', type: 'integer', defaultValue: 70, unit: '分', min: 0, max: 100, step: 1, group: 'threshold', category: '阈值配置', name: '舒适度阈值', description: '判定为舒适区域的最低舒适度分数', impact: ['区域评级', '宜居推荐', '规划决策', '政策制定'] },
-  { id: '12', configKey: 'congestionThreshold', configValue: '80', type: 'integer', defaultValue: 85, unit: '%', min: 0, max: 100, step: 1, group: 'threshold', category: '阈值配置', name: '拥堵阈值', description: '判定为拥堵的流量阈值', impact: ['路况预警', '疏导策略', '信号优化', '交通管理'] },
-]
-
 onMounted(() => {
   fetchData()
+  loadConfigHistory()
 })
 </script>
 

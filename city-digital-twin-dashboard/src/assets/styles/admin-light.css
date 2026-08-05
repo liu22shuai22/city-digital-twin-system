@@ -47,7 +47,7 @@
   color: var(--admin-primary) !important;
 }
 
-.admin-shell :deep(.el-menu-item.is-active) {
+.admin-shell .el-menu-item.is-active {
   background-color: #e8f4ff !important;
   color: var(--admin-primary) !important;
   border-right: 3px solid var(--admin-primary);

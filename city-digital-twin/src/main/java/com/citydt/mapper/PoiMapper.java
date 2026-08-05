@@ -57,4 +57,10 @@ public interface PoiMapper extends BaseMapper<Poi> {
                                @Param("lat") Double lat,
                                @Param("category") String category,
                                @Param("radius") Double radius);
+
+    @Select("SELECT COUNT(*) FROM pois " +
+            "WHERE ST_Distance_Sphere(geom, ST_GeomFromText(CONCAT('POINT(', #{lng}, ' ', #{lat}, ')'))) <= #{radius}")
+    int countInRange(@Param("lng") Double lng,
+                     @Param("lat") Double lat,
+                     @Param("radius") Double radius);
 }

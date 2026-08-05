@@ -191,11 +191,29 @@ public class AiAgentToolExecutor {
         if (minLng == null || minLat == null || maxLng == null || maxLat == null) {
             return "get_city_vitality 需要 minLng/minLat/maxLng/maxLat";
         }
-        List<VitalityMapDto> data = vitalityService.getVitalityMapData(minLng, minLat, maxLng, maxLat);
-        double avgVitality = data.stream().mapToDouble(VitalityMapDto::getVitalityScore).average().orElse(0.0);
-        double avgGreen = data.stream().mapToDouble(VitalityMapDto::getGreenRatio).average().orElse(0.0);
-        return String.format("区域平均活力分: %.2f, 平均绿视率: %.2f%%, 包含采样点: %d",
-                avgVitality, avgGreen * 100, data.size());
+        try {
+            List<VitalityMapDto> data = vitalityService.getVitalityMapData(minLng, minLat, maxLng, maxLat);
+            if (data == null || data.isEmpty()) {
+                return "该范围内暂无活力采样数据";
+            }
+            double avgVitality = data.stream()
+                    .map(VitalityMapDto::getVitalityScore)
+                    .filter(score -> score != null)
+                    .mapToDouble(Float::doubleValue)
+                    .average()
+                    .orElse(0.0);
+            double avgGreen = data.stream()
+                    .map(VitalityMapDto::getGreenRatio)
+                    .filter(ratio -> ratio != null)
+                    .mapToDouble(Float::doubleValue)
+                    .average()
+                    .orElse(0.0);
+            return String.format("区域平均活力分: %.2f, 平均绿视率: %.2f%%, 包含采样点: %d",
+                    avgVitality, avgGreen * 100, data.size());
+        } catch (Exception e) {
+            log.error("查询区域活力失败", e);
+            return "查询区域活力失败，请稍后重试";
+        }
     }
 
     @Tool(name = "navigate_app", value = "打开应用内页面。用户说「打开生活圈/去提建议/看我的/去拍照/AI生图」时必须调用。")
@@ -306,8 +324,9 @@ public class AiAgentToolExecutor {
     }
 
     @Tool(name = "list_scenarios", value = "列出可投票的已发布改造方案（含 id）。用户要投票前必须先调用。")
-    public String listScenarios() {
-        List<PublicScenarioDto> list = publicService.getPublishedScenarios(null);
+    public String listScenarios(@ToolMemoryId String memoryId) {
+        Long userId = sessionStore.getUserId(memoryId);
+        List<PublicScenarioDto> list = publicService.getPublishedScenarios(userId);
         if (list == null || list.isEmpty()) {
             return "当前没有可投票的已发布改造方案。";
         }

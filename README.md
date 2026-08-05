@@ -80,8 +80,13 @@
 ### 部署步骤
 
 1.  **数据库初始化**
-    *   创建数据库 `city_digital_twin`。
-    *   执行 `city-digital-twin/src/main/resources/sql/` 下的初始化脚本（请根据实际项目文件调整）。
+    *   创建数据库 `Urban_twin`（或与 `application.yml` 中配置一致）。
+    *   执行表结构：参考 `city-digital-twin/数据库.md`。
+    *   导入演示数据（大连软件园活力/POI）：
+        ```bash
+        mysql -u root -p Urban_twin < city-digital-twin/src/main/resources/sql/demo_data.sql
+        ```
+    *   批量扩数据可用：`tools/import_vitality/import_vitality.py`。
 
 2.  **启动后端服务**
     ```bash

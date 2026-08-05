@@ -15,11 +15,8 @@ import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AiAssistant from '@/components/AiAssistant.vue'
 import NetworkStatus from '@/components/NetworkStatus.vue'
-import { provideLocationStore } from '@/composables/useLocationStore'
 import { connectFeedbackNotification, disconnectFeedbackNotification } from '@/utils/feedbackNotification'
 import { hasAuthToken } from '@/utils/token'
-
-provideLocationStore()
 
 const route = useRoute()
 const showAssistant = computed(

@@ -3,8 +3,10 @@ package com.citydt.service.impl;
 import com.citydt.config.UploadProperties;
 import com.citydt.mapper.CitizenStreetPhotoMapper;
 import com.citydt.model.dto.ImageAnalysisResultDto;
+import com.citydt.model.entity.CitizenStreetPhoto;
 import com.citydt.service.StreetAnalysisClient;
 import com.citydt.service.StreetPhotoAnalysisAsyncService;
+import com.citydt.service.VitalityPointSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
@@ -22,14 +24,17 @@ public class StreetPhotoAnalysisAsyncServiceImpl implements StreetPhotoAnalysisA
     private final CitizenStreetPhotoMapper photoMapper;
     private final StreetAnalysisClient streetAnalysisClient;
     private final UploadProperties uploadProperties;
+    private final VitalityPointSyncService vitalityPointSyncService;
 
     public StreetPhotoAnalysisAsyncServiceImpl(
             CitizenStreetPhotoMapper photoMapper,
             StreetAnalysisClient streetAnalysisClient,
-            UploadProperties uploadProperties) {
+            UploadProperties uploadProperties,
+            VitalityPointSyncService vitalityPointSyncService) {
         this.photoMapper = photoMapper;
         this.streetAnalysisClient = streetAnalysisClient;
         this.uploadProperties = uploadProperties;
+        this.vitalityPointSyncService = vitalityPointSyncService;
     }
 
     @Override
@@ -62,6 +67,31 @@ public class StreetPhotoAnalysisAsyncServiceImpl implements StreetPhotoAnalysisA
                 LocalDateTime.now()
         );
         log.info("街景分析完成 photoId={} status={}", photoId, status);
+
+        if (result.isSuccess()) {
+            try {
+                CitizenStreetPhoto photo = photoMapper.selectById(photoId);
+                if (photo == null || photo.getLng() == null || photo.getLat() == null) {
+                    CitizenStreetPhoto located = photoMapper.selectLocationById(photoId);
+                    if (located != null) {
+                        if (photo == null) {
+                            photo = located;
+                        } else {
+                            photo.setLng(located.getLng());
+                            photo.setLat(located.getLat());
+                            if (photo.getImageUrl() == null) {
+                                photo.setImageUrl(located.getImageUrl());
+                            }
+                        }
+                    }
+                }
+                if (photo != null) {
+                    vitalityPointSyncService.upsertFromCitizenPhoto(photo, result);
+                }
+            } catch (Exception e) {
+                log.error("市民街景回流街景点失败 photoId={}", photoId, e);
+            }
+        }
     }
 
     private Path resolveImagePath(String imageRelativePath) {

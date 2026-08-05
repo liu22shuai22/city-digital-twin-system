@@ -32,32 +32,13 @@ public interface CitizenStreetPhotoMapper extends BaseMapper<CitizenStreetPhoto>
             "FROM citizen_street_photos WHERE id = #{id} AND user_id = #{userId}")
     CitizenStreetPhoto selectByIdAndUserId(@Param("id") Long id, @Param("userId") Long userId);
 
+    @Select("SELECT id, lng, lat, image_url AS imageUrl FROM citizen_street_photos WHERE id = #{id}")
+    CitizenStreetPhoto selectLocationById(@Param("id") Long id);
+
     @Insert("INSERT INTO citizen_street_photos (user_id, user_token, lng, lat, geom, image_url, green_ratio, openness, enclosure, comfort_score, evaluation, status, processed_at) " +
             "VALUES (#{userId}, #{userToken}, #{lng}, #{lat}, ST_GeomFromText(#{geom}), #{imageUrl}, #{greenRatio}, #{openness}, #{enclosure}, #{comfortScore}, #{evaluation}, #{status}, #{processedAt})")
     @org.apache.ibatis.annotations.Options(useGeneratedKeys = true, keyProperty = "id")
     int insertPhotoRecord(CitizenStreetPhoto photo);
-
-    @Insert("INSERT INTO citizen_street_photos (user_id, user_token, lng, lat, geom, image_url, green_ratio, openness, enclosure, comfort_score, evaluation, status, processed_at) " +
-            "VALUES (#{userId}, #{userToken}, #{lng}, #{lat}, ST_GeomFromText(#{geomWkt}), #{imageUrl}, #{greenRatio}, #{openness}, #{enclosure}, #{comfortScore}, #{evaluation}, #{status}, #{processedAt})")
-    int insertPhoto(@Param("userId") Long userId,
-                    @Param("userToken") String userToken,
-                    @Param("lng") Double lng,
-                    @Param("lat") Double lat,
-                    @Param("geomWkt") String geomWkt,
-                    @Param("imageUrl") String imageUrl,
-                    @Param("greenRatio") Float greenRatio,
-                    @Param("openness") Float openness,
-                    @Param("enclosure") Float enclosure,
-                    @Param("comfortScore") Integer comfortScore,
-                    @Param("evaluation") String evaluation,
-                    @Param("status") String status,
-                    @Param("processedAt") java.time.LocalDateTime processedAt);
-
-    @Select("SELECT id, user_id AS userId, user_token AS userToken, lng, lat, ST_AsGeoJSON(geom) AS geometry, " +
-            "image_url AS imageUrl, green_ratio AS greenRatio, openness, enclosure, comfort_score AS comfortScore, " +
-            "evaluation, status, created_at AS createdAt, processed_at AS processedAt " +
-            "FROM citizen_street_photos ORDER BY created_at DESC LIMIT #{limit}")
-    List<CitizenStreetPhoto> selectRecentPhotos(@Param("limit") int limit);
 
     @Select("SELECT id, user_id AS userId, user_token AS userToken, lng, lat, ST_AsGeoJSON(geom) AS geometry, " +
             "image_url AS imageUrl, green_ratio AS greenRatio, openness, enclosure, comfort_score AS comfortScore, " +

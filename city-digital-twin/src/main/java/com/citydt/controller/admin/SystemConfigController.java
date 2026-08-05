@@ -1,6 +1,7 @@
 package com.citydt.controller.admin;
 
 import com.citydt.constant.AuthConstants;
+import com.citydt.model.dto.ConfigHistoryDto;
 import com.citydt.model.dto.SysConfigDto;
 import com.citydt.model.dto.UpdateConfigDto;
 import com.citydt.service.SystemConfigService;
@@ -35,5 +36,16 @@ public class SystemConfigController {
     public SysConfigDto updateConfig(@Valid @RequestBody UpdateConfigDto dto,
                                      @RequestAttribute(AuthConstants.REQUEST_ADMIN_USERNAME) String adminUser) {
         return systemConfigService.updateConfig(dto, Objects.requireNonNullElse(adminUser, "admin"));
+    }
+
+    @GetMapping("/history")
+    public List<ConfigHistoryDto> getConfigHistory() {
+        return systemConfigService.getConfigHistory();
+    }
+
+    @PostMapping("/reset")
+    public List<SysConfigDto> resetConfigs(
+            @RequestAttribute(AuthConstants.REQUEST_ADMIN_USERNAME) String adminUser) {
+        return systemConfigService.resetConfigsToDefaults(Objects.requireNonNullElse(adminUser, "admin"));
     }
 }

@@ -53,4 +53,7 @@ public interface ScenarioStreetviewSnapshotMapper extends BaseMapper<ScenarioStr
                        @Param("enclosure") Float enclosure,
                        @Param("poiMix") Float poiMix,
                        @Param("vitalityScore") Float vitalityScore);
+
+    @Select("SELECT AVG(green_ratio) FROM scenario_streetview_snapshot WHERE scenario_id = #{scenarioId}")
+    Float avgGreenRatioByScenarioId(@Param("scenarioId") Long scenarioId);
 }

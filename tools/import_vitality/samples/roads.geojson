@@ -1,0 +1,39 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [121.5250, 38.8920],
+          [121.5280, 38.8895],
+          [121.5320, 38.8860]
+        ]
+      },
+      "properties": {
+        "db_id": 91001,
+        "osm_id": "import-demo-1",
+        "name": "博远路延伸段",
+        "road_type": "residential"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [121.5400, 38.8760],
+          [121.5450, 38.8790],
+          [121.5500, 38.8830]
+        ]
+      },
+      "properties": {
+        "db_id": 91002,
+        "osm_id": "import-demo-2",
+        "name": "数码路南段",
+        "road_type": "tertiary"
+      }
+    }
+  ]
+}

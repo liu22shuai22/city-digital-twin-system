@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Mapper
 public interface AdminOperationLogMapper extends BaseMapper<AdminOperationLog> {
@@ -34,4 +35,8 @@ public interface AdminOperationLogMapper extends BaseMapper<AdminOperationLog> {
                                                       @Param("adminUser") String adminUser,
                                                       @Param("startTime") LocalDateTime startTime,
                                                       @Param("endTime") LocalDateTime endTime);
+
+    @Select("SELECT id, admin_user AS adminUser, operation, details, created_at AS createdAt " +
+            "FROM admin_operation_log WHERE operation = 'UPDATE_CONFIG' ORDER BY created_at DESC LIMIT 200")
+    List<AdminOperationLog> selectConfigUpdateLogs();
 }

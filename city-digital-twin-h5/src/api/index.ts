@@ -1,8 +1,6 @@
 import request from '@/utils/request'
 import { toSimplifiedPlaceName } from '@/utils/chineseText'
 import type {
-  AiChatRequestDto,
-  AiChatResponseDto,
   FeedbackDetailDto,
   FeedbackListItemDto,
   ImageGenerationRequestDto,
@@ -67,21 +65,6 @@ export const getHistoryVotes = () => {
   })
 }
 
-/** AI 助手对话（硅基流动 DeepSeek-V4-Flash，经后端代理） */
-export const chatAi = (data: AiChatRequestDto, signal?: AbortSignal) => {
-  return request<AiChatResponseDto>({
-    url: '/public/ai/chat',
-    method: 'post',
-    data: {
-      routePath: data.routePath ?? '',
-      messages: data.messages ?? [],
-    },
-    timeout: 65000,
-    skipErrorToast: true,
-    signal,
-  })
-}
-
 /** AI 图片生成（硅基流动 Kwai-Kolors/Kolors，经后端代理） */
 export const generateImage = (data: ImageGenerationRequestDto) => {
   return request<ImageGenerationResultDto>({
@@ -106,34 +89,27 @@ export const getAroundVitality = (params: { lng: number; lat: number }) => {
   })
 }
 
+/** 视野内道路活力 GeoJSON（色带图层） */
+export const getVitalityMap = (params: {
+  minLng: number
+  minLat: number
+  maxLng: number
+  maxLat: number
+}) => {
+  return request<unknown>({
+    url: '/public/vitality/map',
+    method: 'get',
+    params,
+    skipErrorToast: true,
+  })
+}
+
 // 获取周边设施数据 (15分钟生活圈)
 export const getAroundFacilities = (params: { lng: number; lat: number; type?: string }) => {
   return request({
     url: '/public/facilities',
     method: 'get',
     params
-  })
-}
-
-// 获取周边活力概览
-export const getVitalityAround = (lng: number, lat: number, radius = 500) => {
-  return request<{
-    avgVitalityScore: number
-    avgGreenRatio: number
-    samplePointCount: number
-    comfortStreets: Array<{
-      id: number
-      name: string
-      vitalityScore: number
-      greenViewRate: number
-      lng: number
-      lat: number
-      distanceM: number
-    }>
-  }>({
-    url: '/public/vitality/around',
-    method: 'get',
-    params: { lng, lat, radius },
   })
 }
 
@@ -294,36 +270,28 @@ function isValidPhotoLocation(lng?: number, lat?: number) {
   return true
 }
 
-// 上传街拍照片进行分析
-export const uploadPhoto = (data: {
-  imageBase64: string
-  lng: number
-  lat: number
-}) => {
-  if (!isValidPhotoLocation(data.lng, data.lat)) {
-    return Promise.reject(new Error('请先获取拍摄位置'))
-  }
-
-  const base64Data = data.imageBase64.split(',')[1]
-  const mimeType = data.imageBase64.split(',')[0].split(':')[1].split(';')[0]
+function base64ToImageFile(imageBase64: string): File {
+  const base64Data = imageBase64.split(',')[1]
+  const mimeType = imageBase64.split(',')[0].split(':')[1].split(';')[0]
   const byteString = atob(base64Data)
   const arrayBuffer = new ArrayBuffer(byteString.length)
   const intArray = new Uint8Array(arrayBuffer)
   for (let i = 0; i < byteString.length; i++) {
     intArray[i] = byteString.charCodeAt(i)
   }
-  const file = new Blob([arrayBuffer], { type: mimeType })
-  
-  const formData = new FormData()
-  formData.append('lng', String(data.lng))
-  formData.append('lat', String(data.lat))
-  formData.append('image', file, 'photo.jpg')
-  
-  return request<StreetPhotoUploadResult>({
-    url: '/public/photos/upload',
-    method: 'post',
-    data: formData,
-    timeout: 60000,
+  return new File([arrayBuffer], 'photo.jpg', { type: mimeType })
+}
+
+/** 上传 base64 街景照片进行分析（内部复用 uploadStreetPhoto） */
+export const uploadPhoto = (data: {
+  imageBase64: string
+  lng: number
+  lat: number
+}) => {
+  return uploadStreetPhoto({
+    lng: data.lng,
+    lat: data.lat,
+    image: base64ToImageFile(data.imageBase64),
   })
 }
 

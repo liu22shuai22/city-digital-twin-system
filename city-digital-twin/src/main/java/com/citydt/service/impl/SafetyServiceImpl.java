@@ -27,9 +27,9 @@ public class SafetyServiceImpl implements SafetyService {
         int policeCount = poiMapper.countByCategoryInRange(lng, lat, "police", 1000.0);
         double surveillanceScore = Math.min(policeCount * 0.2 + 0.4, 1.0); // 基础0.4，每个警察点加0.2
 
-        // 2. 治安事件评分 (Incident Score) - 模拟：如果没有特定事件表，默认高分，根据区域随机抖动或固定
-        // 这里我们简单模拟：基础0.9，如果附近POI很多（繁忙区域）稍微降低一点
-        double incidentScore = 0.95;
+        // 2. 治安事件评分：无独立事件表时，用 500m 内 POI 密度近似人流繁忙度
+        int nearbyPoiCount = poiMapper.countInRange(lng, lat, 500.0);
+        double incidentScore = Math.max(0.72, 0.96 - nearbyPoiCount * 0.004);
 
         // 3. 环境安全性 (Environment Score) - 基于街景指标：开敞度越高、围合度适中越安全
         List<StreetViewPoint> points = streetViewPointMapper.selectPointsWithinRadius(lng, lat, 500.0);
@@ -49,7 +49,7 @@ public class SafetyServiceImpl implements SafetyService {
         dto.setSurveillanceScore(Math.round(surveillanceScore * 100.0) / 100.0);
         dto.setIncidentScore(Math.round(incidentScore * 100.0) / 100.0);
         dto.setEnvironmentScore(Math.round(environmentScore * 100.0) / 100.0);
-        dto.setDetails("基于周边" + policeCount + "个安防点及街景开敞度评估");
+        dto.setDetails("基于周边" + policeCount + "个安防点、" + nearbyPoiCount + "个兴趣点及街景开敞度评估");
 
         return dto;
     }

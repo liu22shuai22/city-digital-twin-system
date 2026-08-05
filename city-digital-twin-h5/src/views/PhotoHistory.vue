@@ -1,156 +1,109 @@
 <template>
   <div class="photo-history-page">
-    <van-nav-bar 
-      title="我的街拍" 
-      left-arrow 
-      @click-left="handleBack"
+    <van-nav-bar
+      title="我的街拍"
+      left-arrow
       class="custom-nav"
-    >
-      <template #right>
-        <button class="nav-map-btn" @click="goToMap">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
-          </svg>
-        </button>
-      </template>
-    </van-nav-bar>
+      @click-left="handleBack"
+    />
     
     <div class="history-content">
-      <van-loading v-if="loading" class="loading" />
-      
-      <div v-else-if="photos.length === 0" class="empty-state-wrapper">
-        <header class="page-header">
-          <h1 class="main-title">记录城市瞬间</h1>
-          <p class="sub-title">让 AI 为你的灵感赋形</p>
-        </header>
+      <van-loading v-if="loading && photos.length === 0 && displayItems.length === 0" class="loading" />
 
-        <div class="empty-state">
-          <div class="camera-icon">
-            <svg viewBox="0 0 64 64" width="64" height="64">
-              <rect x="8" y="8" width="48" height="48" fill="none" stroke="#333333" stroke-width="2.5" rx="5"/>
-              <rect x="16" y="16" width="32" height="32" fill="none" stroke="#666666" stroke-width="1.5" rx="2"/>
-              <circle cx="32" cy="32" r="11" fill="none" stroke="#333333" stroke-width="2.5"/>
-              <circle cx="32" cy="32" r="4" fill="#333333"/>
-            </svg>
+      <template v-else>
+        <section v-if="photos.length === 0" class="primary-empty">
+          <div class="primary-icon" aria-hidden="true">
+            <van-icon name="photograph" size="36" color="#1989fa" />
           </div>
-          <p class="empty-title">暂无街拍记录</p>
-        </div>
+          <h1 class="primary-title">还没有街拍记录</h1>
+          <p class="primary-desc">拍下身边的街道，马上生成舒适度报告</p>
+          <button type="button" class="primary-shoot-btn" @click="goToPhoto">
+            <van-icon name="photograph" />
+            去拍摄第一张
+          </button>
+        </section>
 
-        <div class="inspiration-section">
+        <!-- AI 生图始终可见，不因已有实拍记录而消失 -->
+        <section class="inspiration-section">
           <div class="section-header">
-            <h3 class="section-title">
-              <span class="title-icon">✨</span>
-              <div class="title-text">
-                <span class="title-main">灵感创作空间</span>
-                <span class="title-sub">试试输入一段街景描述</span>
-              </div>
-            </h3>
+            <h2 class="section-title">
+              <span class="title-main">AI 灵感街景</span>
+              <span class="title-sub">输入描述，生成一张想象中的街景</span>
+            </h2>
           </div>
 
           <div class="ai-input-section">
-            <div class="input-wrapper">
-              <input 
-                v-model="aiPrompt" 
-                type="text" 
-                class="ai-input"
-                placeholder="描述你想看到的城市街景..."
-                @keyup.enter="handleGenerateImage"
-              />
-            </div>
-            
-            <button 
-              class="generate-btn" 
+            <input
+              v-model="aiPrompt"
+              type="text"
+              class="ai-input"
+              placeholder="例如：雨后的林荫街道…"
+              maxlength="80"
+              @keyup.enter="handleGenerateImage"
+            />
+
+            <button
+              type="button"
+              class="generate-btn"
               :class="{ loading: isGenerating }"
-              @click="handleGenerateImage"
               :disabled="isGenerating || !aiPrompt.trim()"
+              @click="handleGenerateImage"
             >
-              <span v-if="!isGenerating" class="btn-icon">✨</span>
-              <div v-else class="loading-spinner"></div>
-              <span>{{ isGenerating ? '生成中...' : 'AI 生成' }}</span>
+              <van-loading v-if="isGenerating" size="18px" color="#fff" />
+              <van-icon v-else name="smile-o" />
+              <span>{{ isGenerating ? '正在生成…' : 'AI 生成街景' }}</span>
             </button>
 
             <div class="suggestions-container">
-              <div class="suggestions-scroll">
-                <span 
-                  v-for="(suggestion, index) in promptSuggestions" 
-                  :key="index"
-                  class="suggestion-tag"
-                  @click="selectSuggestion(suggestion)"
-                >
-                  {{ suggestion }}
-                </span>
-              </div>
+              <button
+                v-for="suggestion in promptSuggestions"
+                :key="suggestion"
+                type="button"
+                class="suggestion-tag"
+                @click="selectSuggestion(suggestion)"
+              >
+                {{ suggestion }}
+              </button>
             </div>
           </div>
 
-          <div v-if="isGenerating" class="generating-overlay">
-            <div class="generating-content">
-              <div class="skeleton-grid">
-                <div class="skeleton-card">
-                  <div class="skeleton-image"></div>
-                  <div class="skeleton-text-1"></div>
-                  <div class="skeleton-text-2"></div>
-                </div>
-                <div class="skeleton-card">
-                  <div class="skeleton-image"></div>
-                  <div class="skeleton-text-1"></div>
-                  <div class="skeleton-text-2"></div>
-                </div>
-              </div>
-            </div>
+          <div v-if="isGenerating" class="generating-panel">
+            <van-loading size="24px" color="#1989fa" />
+            <p>正在根据描述生成街景，请稍候…</p>
           </div>
 
           <div v-else-if="generateError" class="error-state">
-            <div class="error-icon">⚠️</div>
-            <p class="error-text">生成失败，点击重试</p>
-            <button class="retry-btn" @click="handleGenerateImage">
+            <van-icon name="warning-o" size="28" color="#ff976a" />
+            <p class="error-text">生成失败了，再试一次吧</p>
+            <button type="button" class="retry-btn" @click="handleGenerateImage">
               重新生成
             </button>
           </div>
 
-          <div v-else class="inspiration-display">
-            <div v-if="displayItems.length === 0" class="placeholder-state">
-              <div class="placeholder-box">
-                <svg class="placeholder-icon" viewBox="0 0 64 64" width="64" height="64">
-                  <rect x="10" y="10" width="44" height="44" fill="none" stroke="#C8C9CC" stroke-width="2" rx="8"/>
-                  <path d="M18 30 L28 20 L36 28 L46 18 L54 26" fill="none" stroke="#C8C9CC" stroke-width="2" stroke-linecap="round"/>
-                  <circle cx="22" cy="24" r="3" fill="#C8C9CC"/>
-                  <path d="M18 44 H46" fill="none" stroke="#C8C9CC" stroke-width="2" stroke-linecap="round"/>
-                </svg>
-              </div>
-              <p class="placeholder-text">输入城市灵感，AI帮你生成街拍</p>
-            </div>
-
-            <div v-else class="inspiration-grid">
-              <div 
-                v-for="(item, index) in displayItems" 
-                :key="item.id" 
+          <div v-else-if="displayItems.length > 0" class="inspiration-display">
+            <div class="inspiration-grid">
+              <div
+                v-for="(item, index) in displayItems"
+                :key="item.id"
                 class="inspiration-card"
                 :class="{ 'new-card': item.isNew }"
                 :style="{ animationDelay: `${index * 0.15}s` }"
               >
                 <div class="card-image-wrapper">
                   <LazyImage :src="resolveMediaUrl(item.imageUrl)" :alt="item.title" class="card-image" />
-                  <div class="ai-badge">
-                    AI 生成
-                  </div>
+                  <div class="ai-badge">AI 生成</div>
                 </div>
                 <div class="card-content">
                   <div class="card-prompt-wrapper">
                     <span class="card-prompt">{{ item.prompt }}</span>
                   </div>
                   <div class="card-buttons">
-                    <button class="card-btn download" @click="downloadImage(item)">
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                        <path d="M19 9H15V3H9V9H5L12 16L19 9Z"/>
-                        <path d="M5 18H19V20H5V18Z"/>
-                      </svg>
+                    <button type="button" class="card-btn download" @click="downloadImage(item)">
+                      <van-icon name="down" />
                       <span>下载</span>
                     </button>
-                    <button class="card-btn share" @click="shareImage(item)">
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                        <path d="M18 16.08C17.24 16.08 16.56 16.38 16.04 16.85L8.91 12.7C8.96 12.47 9 12.24 9 12C9 11.76 8.96 11.53 8.91 11.3L15.96 7.19C16.5 7.69 17.21 8 18 8C19.66 8 21 6.66 21 5C21 3.34 19.66 2 18 2C16.34 2 15 3.34 15 5C15 5.24 15.04 5.47 15.09 5.7L8.04 9.81C7.5 9.31 6.79 9 6 9C4.34 9 3 10.34 3 12C3 13.66 4.34 15 6 15C6.79 15 7.5 14.69 8.04 14.19L15.16 18.35C15.11 18.56 15.08 18.78 15.08 19C15.08 20.61 16.39 21.91 18 21.91C19.61 21.91 20.92 20.61 20.92 19C20.92 17.39 19.61 16.08 18 16.08Z"/>
-                      </svg>
+                    <button type="button" class="card-btn share" @click="shareImage(item)">
+                      <van-icon name="share-o" />
                       <span>分享</span>
                     </button>
                   </div>
@@ -158,51 +111,52 @@
               </div>
             </div>
 
-            <div v-if="displayItems.length > 0" class="shooting-reminder">
-              <p class="reminder-text">想分享真实街景？</p>
-              <button class="go-shoot-btn" @click="triggerFAB">
-                去拍摄
+            <div v-if="photos.length === 0" class="shooting-reminder">
+              <p class="reminder-text">想记录真实街景舒适度？</p>
+              <button type="button" class="go-shoot-btn" @click="goToPhoto">
+                去实拍分析
               </button>
             </div>
           </div>
-        </div>
-      </div>
+        </section>
 
-      <van-list
-        v-else
-        :finished="finished"
-        v-model:loading="loading"
-        :immediate-check="false"
-        class="photo-list"
-      >
-        <van-cell
-          v-for="photo in photos"
-          :key="photo.id"
-          clickable
-          @click="showDetail(photo)"
-          class="photo-item"
+        <van-list
+          v-if="photos.length > 0"
+          :finished="finished"
+          v-model:loading="loading"
+          :immediate-check="false"
+          class="photo-list"
         >
-          <div class="photo-thumb">
-            <LazyImage :src="resolveMediaUrl(photo.imageUrl)" alt="街拍照片" />
-          </div>
-
-          <div class="photo-info">
-            <div class="photo-address">{{ photo.address || '未知位置' }}</div>
-            <div class="photo-meta">
-              <span
-                v-if="photo.status === 'failed' || photo.comfortScore == null"
-                class="comfort-tag failed"
-              >
-                分析失败
-              </span>
-              <span v-else class="comfort-tag" :class="getScoreLevel(photo.comfortScore)">
-                {{ photo.comfortScore }}分
-              </span>
-              <span class="photo-time">{{ formatTime(photo.createdAt) }}</span>
+          <div class="list-section-title">我的实拍</div>
+          <van-cell
+            v-for="photo in photos"
+            :key="photo.id"
+            clickable
+            @click="showDetail(photo)"
+            class="photo-item"
+          >
+            <div class="photo-thumb">
+              <LazyImage :src="resolveMediaUrl(photo.imageUrl)" alt="街拍照片" />
             </div>
-          </div>
-        </van-cell>
-      </van-list>
+
+            <div class="photo-info">
+              <div class="photo-address">{{ photo.address || '未知位置' }}</div>
+              <div class="photo-meta">
+                <span
+                  v-if="photo.status === 'failed' || photo.comfortScore == null"
+                  class="comfort-tag failed"
+                >
+                  分析失败
+                </span>
+                <span v-else class="comfort-tag" :class="getScoreLevel(photo.comfortScore)">
+                  {{ photo.comfortScore }}分
+                </span>
+                <span class="photo-time">{{ formatTime(photo.createdAt) }}</span>
+              </div>
+            </div>
+          </van-cell>
+        </van-list>
+      </template>
     </div>
 
     <div class="fab-container">
@@ -272,13 +226,31 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { getMyPhotos, generateImage } from '@/api/index'
 import type { StreetPhotoItem } from '@/api/types'
 import LazyImage from '@/components/LazyImage.vue'
 import { resolveMediaUrl } from '@/utils/mediaUrl'
+import { canUseNativeShare, copyText, nativeShare } from '@/utils/share'
+import { getAuthToken } from '@/utils/token'
+import { getScoreLevel, getScoreLevelText } from '@/utils/scoreLevel'
+import { formatRelativeTime } from '@/utils/relativeTime'
+
+const AI_STREET_PROMPT_PREFIX = '城市街景照片，'
+const AI_STREET_PROMPT_SUFFIX =
+  '，真实城市街道，建筑，真实感强烈，高质量街拍照片，不要人物肖像，不要动物，不要船只，只包含城市街道和建筑'
+
+interface AiGalleryItem {
+  id: number
+  imageUrl: string
+  title: string
+  prompt: string
+  isAiGenerated: true
+  isNew: boolean
+  favorited: boolean
+}
 
 const router = useRouter()
 
@@ -292,22 +264,37 @@ const aiPrompt = ref('')
 const isGenerating = ref(false)
 const generatingProgress = ref(0)
 const generateError = ref(false)
-const displayItems = ref<any[]>([])
+const displayItems = ref<AiGalleryItem[]>([])
 
 const promptSuggestions = [
   '日落时的城市街道',
   '雨后的小巷',
   '绿树成荫',
   '现代建筑掠影',
-  '复古电车街景'
+  '复古电车街景',
 ]
+
+let progressTimer: ReturnType<typeof setInterval> | null = null
+let finishTimer: ReturnType<typeof setTimeout> | null = null
+let newBadgeTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearGenerateTimers = () => {
+  if (progressTimer) {
+    clearInterval(progressTimer)
+    progressTimer = null
+  }
+  if (finishTimer) {
+    clearTimeout(finishTimer)
+    finishTimer = null
+  }
+  if (newBadgeTimer) {
+    clearTimeout(newBadgeTimer)
+    newBadgeTimer = null
+  }
+}
 
 const handleBack = () => {
   router.back()
-}
-
-const goToMap = () => {
-  showToast('该功能即将上线')
 }
 
 const goToPhoto = () => {
@@ -336,20 +323,30 @@ const selectSuggestion = (suggestion: string) => {
 const handleGenerateImage = async () => {
   if (!aiPrompt.value.trim() || isGenerating.value) return
 
+  if (!getAuthToken()) {
+    showToast('请先登录后再使用 AI 生图')
+    router.push('/login')
+    return
+  }
+
+  clearGenerateTimers()
   isGenerating.value = true
   generateError.value = false
   generatingProgress.value = 0
 
   try {
-    const progressInterval = setInterval(() => {
+    progressTimer = setInterval(() => {
       generatingProgress.value = Math.min(generatingProgress.value + Math.random() * 15, 90)
     }, 400)
 
-    const result = await generateImage({ 
-      prompt: `城市街景照片，${aiPrompt.value}，真实城市街道，建筑，真实感强烈，高质量街拍照片，不要人物肖像，不要动物，不要船只，只包含城市街道和建筑` 
+    const result = await generateImage({
+      prompt: `${AI_STREET_PROMPT_PREFIX}${aiPrompt.value}${AI_STREET_PROMPT_SUFFIX}`,
     })
-    
-    clearInterval(progressInterval)
+
+    if (progressTimer) {
+      clearInterval(progressTimer)
+      progressTimer = null
+    }
     generatingProgress.value = 100
 
     if (result && result.imageUrl) {
@@ -360,15 +357,16 @@ const handleGenerateImage = async () => {
         prompt: aiPrompt.value,
         isAiGenerated: true,
         isNew: true,
-        favorited: false
+        favorited: false,
       })
-      
+
       showToast('图片生成成功！')
       aiPrompt.value = ''
-      
-      setTimeout(() => {
+
+      newBadgeTimer = setTimeout(() => {
         const item = displayItems.value[0]
         if (item) item.isNew = false
+        newBadgeTimer = null
       }, 2500)
     } else {
       generateError.value = true
@@ -376,15 +374,20 @@ const handleGenerateImage = async () => {
   } catch (e) {
     console.error('生成图片失败', e)
     generateError.value = true
+    if (progressTimer) {
+      clearInterval(progressTimer)
+      progressTimer = null
+    }
   } finally {
-    setTimeout(() => {
+    finishTimer = setTimeout(() => {
       isGenerating.value = false
       generatingProgress.value = 0
+      finishTimer = null
     }, 600)
   }
 }
 
-const downloadImage = (item: any) => {
+const downloadImage = (item: AiGalleryItem) => {
   const link = document.createElement('a')
   link.href = item.imageUrl
   link.download = `city-street-${item.id}.jpg`
@@ -392,22 +395,23 @@ const downloadImage = (item: any) => {
   showToast('图片已保存')
 }
 
-const shareImage = (item: any) => {
-  if (navigator.share) {
-    navigator.share({
-      title: '城市街拍',
-      text: item.prompt,
-      url: item.imageUrl
-    }).catch(() => {
-      showToast('分享已取消')
-    })
-  } else {
-    showToast('已复制到剪贴板')
+const shareImage = async (item: AiGalleryItem) => {
+  const url = resolveMediaUrl(item.imageUrl) || item.imageUrl || window.location.href
+  const payload = {
+    title: '城市街拍灵感',
+    text: item.prompt ? `AI 街景灵感：${item.prompt}` : '看看这张城市街景灵感',
+    url,
   }
-}
-
-const triggerFAB = () => {
-  goToPhoto()
+  try {
+    if (canUseNativeShare(payload)) {
+      const shared = await nativeShare(payload)
+      if (shared) return
+    }
+    await copyText(`${payload.text}\n${payload.url}`)
+    showToast('链接已复制，可发给朋友')
+  } catch {
+    showToast('分享失败，请稍后重试')
+  }
 }
 
 const showDetail = (photo: StreetPhotoItem) => {
@@ -420,48 +424,14 @@ const closeDetail = () => {
   selectedPhoto.value = null
 }
 
-const getScoreLevel = (score: number) => {
-  if (score >= 70) return 'high'
-  if (score >= 50) return 'medium'
-  if (score >= 30) return 'low'
-  return 'critical'
-}
-
-const getScoreLevelText = (score: number) => {
-  if (score >= 70) return '很舒适'
-  if (score >= 50) return '较舒适'
-  if (score >= 30) return '一般'
-  return '需改善'
-}
-
-const formatTime = (dateStr?: string) => {
-  if (!dateStr) return ''
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24))
-  
-  if (days === 0) {
-    const hours = Math.floor(diff / (1000 * 60 * 60))
-    if (hours === 0) {
-      const minutes = Math.floor(diff / (1000 * 60))
-      if (minutes === 0) {
-        return '刚刚'
-      }
-      return `${minutes}分钟前`
-    }
-    return `${hours}小时前`
-  } else if (days === 1) {
-    return '昨天'
-  } else if (days < 7) {
-    return `${days}天前`
-  } else {
-    return date.toLocaleDateString('zh-CN')
-  }
-}
+const formatTime = formatRelativeTime
 
 onMounted(() => {
   loadPhotos()
+})
+
+onBeforeUnmount(() => {
+  clearGenerateTimers()
 })
 </script>
 
@@ -483,17 +453,9 @@ onMounted(() => {
   z-index: 100;
 }
 
-.nav-map-btn {
-  background: none;
-  border: none;
-  color: #1989fa;
-  cursor: pointer;
-  padding: 8px;
-}
-
 .history-content {
   padding: 16px;
-  padding-bottom: 150px;
+  padding-bottom: 120px;
 }
 
 .loading {
@@ -503,110 +465,124 @@ onMounted(() => {
 }
 
 .empty-state-wrapper {
+  text-align: left;
+  padding-top: 8px;
+}
+
+.primary-empty {
+  background: #fff;
+  border-radius: 16px;
+  padding: 28px 20px 22px;
   text-align: center;
-  padding-top: 40px;
+  box-shadow: 0 4px 16px rgba(15, 40, 90, 0.06);
+  margin-bottom: 16px;
 }
 
-.page-header {
-  margin-bottom: 24px;
+.list-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #323233;
+  margin: 8px 4px 12px;
 }
 
-.main-title {
-  font-size: 24px;
+.primary-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  background: #ecf5ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.primary-title {
+  margin: 0 0 6px;
+  font-size: 18px;
   font-weight: 700;
   color: #323233;
-  margin: 0;
 }
 
-.sub-title {
-  font-size: 14px;
+.primary-desc {
+  margin: 0 0 16px;
+  font-size: 13px;
   color: #969799;
-  margin: 8px 0 0;
+  line-height: 1.5;
 }
 
-.empty-state {
-  display: flex;
-  flex-direction: column;
+.primary-shoot-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 16px;
-  padding: 32px 0;
+  justify-content: center;
+  gap: 6px;
+  min-width: 180px;
+  height: 44px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #4dabf7, #1989fa);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 6px 16px rgba(25, 137, 250, 0.3);
 }
 
-.camera-icon {
-  opacity: 0.3;
-}
-
-.empty-title {
-  font-size: 16px;
-  color: #969799;
-  margin: 0;
+.primary-shoot-btn:active {
+  transform: scale(0.98);
 }
 
 .inspiration-section {
-  margin-top: 32px;
+  margin-top: 14px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 4px 16px rgba(15, 40, 90, 0.05);
 }
 
 .section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
 }
 
 .section-title {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
   margin: 0;
 }
 
-.title-icon {
-  font-size: 20px;
-}
-
-.title-text {
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-}
-
 .title-main {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
   color: #323233;
-  line-height: 1.2;
 }
 
 .title-sub {
   font-size: 12px;
   color: #969799;
-  margin-top: 2px;
+  font-weight: 400;
 }
 
 .ai-input-section {
-  margin-bottom: 24px;
-}
-
-.input-wrapper {
-  width: 100%;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .ai-input {
   width: 100%;
-  padding: 14px 18px;
-  border: 2px solid #E8ECF2;
-  border-radius: 16px;
+  padding: 13px 14px;
+  border: 1.5px solid #e6edf5;
+  border-radius: 12px;
   font-size: 15px;
-  background: white;
-  transition: all 0.2s ease;
+  background: #f7f9fc;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
   box-sizing: border-box;
+  margin-bottom: 10px;
 }
 
 .ai-input:focus {
   outline: none;
-  border-color: #4F46E5;
-  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.1);
+  background: #fff;
+  border-color: #1989fa;
+  box-shadow: 0 0 0 3px rgba(25, 137, 250, 0.12);
 }
 
 .generate-btn {
@@ -615,206 +591,89 @@ onMounted(() => {
   justify-content: center;
   gap: 8px;
   width: 100%;
-  padding: 14px 24px;
-  background: linear-gradient(135deg, #4F46E5, #60A5FA);
-  color: white;
+  height: 46px;
+  padding: 0 20px;
+  background: linear-gradient(135deg, #4dabf7, #1989fa);
+  color: #fff;
   border: none;
-  border-radius: 16px;
-  font-size: 16px;
+  border-radius: 12px;
+  font-size: 15px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
-  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.35);
-}
-
-.btn-icon {
-  font-size: 18px;
-}
-
-.generate-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(79, 70, 229, 0.45);
+  box-shadow: 0 6px 16px rgba(25, 137, 250, 0.28);
 }
 
 .generate-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .generate-btn.loading {
-  background: linear-gradient(135deg, #3730a3, #3b82f6);
-}
-
-.loading-spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: white;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
+  background: linear-gradient(135deg, #3aa1ff, #1677e6);
 }
 
 .suggestions-container {
-  margin: 16px -16px 0;
-  padding: 0 16px;
-}
-
-.suggestions-scroll {
   display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  padding: 4px 0;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.suggestions-scroll::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .suggestion-tag {
-  flex-shrink: 0;
-  padding: 8px 16px;
-  background: linear-gradient(135deg, #F5F7FA 0%, #E8ECF2 100%);
-  border-radius: 20px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #646566;
+  border: none;
+  background: #ecf5ff;
+  color: #1989fa;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 999px;
   cursor: pointer;
-  transition: all 0.2s ease;
-  border: 1px solid rgba(0, 0, 0, 0.04);
 }
 
-.suggestion-tag:hover {
-  background: linear-gradient(135deg, #4F46E5 0%, #60A5FA 100%);
-  color: white;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+.suggestion-tag:active {
+  opacity: 0.8;
 }
 
-.generating-overlay {
-  margin-bottom: 24px;
+.generating-panel {
+  margin-top: 14px;
+  padding: 24px 12px;
+  border-radius: 12px;
+  background: #f5faff;
+  text-align: center;
+  color: #646566;
+  font-size: 13px;
 }
 
-.generating-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.skeleton-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 16px;
-  width: 100%;
-}
-
-.skeleton-card {
-  background: white;
-  border-radius: 20px;
-  overflow: hidden;
-  padding: 0;
-}
-
-.skeleton-image {
-  width: 100%;
-  aspect-ratio: 1;
-  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-}
-
-.skeleton-text-1,
-.skeleton-text-2 {
-  height: 12px;
-  margin: 12px;
-  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
-  border-radius: 4px;
-}
-
-.skeleton-text-1 {
-  width: 60%;
-}
-
-.skeleton-text-2 {
-  width: 40%;
-}
-
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+.generating-panel p {
+  margin: 10px 0 0;
 }
 
 .error-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 40px 20px;
-  background: #FFF1F0;
-  border-radius: 16px;
-  margin-bottom: 24px;
-}
-
-.error-icon {
-  font-size: 32px;
+  margin-top: 14px;
+  padding: 20px 12px;
+  border-radius: 12px;
+  background: #fff8f0;
+  text-align: center;
 }
 
 .error-text {
-  font-size: 14px;
+  margin: 8px 0 12px;
+  font-size: 13px;
   color: #646566;
-  margin: 0;
 }
 
 .retry-btn {
-  padding: 10px 24px;
-  background: linear-gradient(135deg, #4F46E5, #60A5FA);
-  color: white;
   border: none;
-  border-radius: 12px;
-  font-size: 14px;
+  border-radius: 999px;
+  padding: 8px 16px;
+  background: #1989fa;
+  color: #fff;
+  font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
 }
 
 .inspiration-display {
   margin-top: 8px;
-}
-
-.placeholder-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 40px 20px;
-}
-
-.placeholder-box {
-  width: 120px;
-  height: 120px;
-  background: linear-gradient(135deg, #F5F7FA 0%, #E8ECF2 100%);
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 16px;
-  border: 2px dashed #DCDEE0;
-}
-
-.placeholder-icon {
-  opacity: 0.6;
-}
-
-.placeholder-text {
-  font-size: 14px;
-  color: #969799;
-  margin: 0;
 }
 
 .inspiration-grid {
@@ -854,7 +713,7 @@ onMounted(() => {
 }
 
 @keyframes glow {
-  0%, 40% { box-shadow: 0 0 24px rgba(79, 70, 229, 0.45); }
+  0%, 40% { box-shadow: 0 0 24px rgba(25, 137, 250, 0.35); }
   100% { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); }
 }
 
@@ -930,22 +789,22 @@ onMounted(() => {
 }
 
 .card-btn.download {
-  background: #F5F7FA;
-  color: #4F46E5;
+  background: #ecf5ff;
+  color: #1989fa;
 }
 
 .card-btn.download:hover {
-  background: #E8ECF2;
+  background: #dceeff;
   transform: translateY(-1px);
 }
 
 .card-btn.share {
-  background: #F0F0F0;
+  background: #f2f3f5;
   color: #646566;
 }
 
 .card-btn.share:hover {
-  background: #E5E5E5;
+  background: #ebedf0;
   transform: translateY(-1px);
 }
 
@@ -956,12 +815,12 @@ onMounted(() => {
   gap: 12px;
   margin-top: 8px;
   padding: 14px 16px;
-  background: linear-gradient(135deg, #F0FFF4 0%, #E6F7FF 100%);
-  border-radius: 16px;
+  background: linear-gradient(135deg, #f0f9ff 0%, #ecf5ff 100%);
+  border-radius: 14px;
 }
 
 .reminder-text {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   color: #323233;
   margin: 0;
@@ -969,21 +828,20 @@ onMounted(() => {
 }
 
 .go-shoot-btn {
-  padding: 10px 20px;
-  background: linear-gradient(135deg, #4F46E5, #60A5FA);
+  padding: 9px 16px;
+  background: linear-gradient(135deg, #4dabf7, #1989fa);
   color: white;
   border: none;
-  border-radius: 12px;
-  font-size: 14px;
+  border-radius: 999px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
   flex-shrink: 0;
 }
 
 .go-shoot-btn:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+  box-shadow: 0 4px 12px rgba(25, 137, 250, 0.3);
 }
 
 .photo-list {

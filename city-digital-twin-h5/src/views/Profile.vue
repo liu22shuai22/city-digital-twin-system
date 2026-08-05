@@ -24,12 +24,12 @@
           <div class="user-meta">
             <div class="name-row">
               <h1 class="user-name">{{ nickname }}</h1>
-              <span class="rank-badge">排行榜 · 第 {{ ranking }} 名</span>
+              <span class="rank-badge" :class="{ muted: !hasRank }">{{ rankText }}</span>
             </div>
             <p class="user-id">市民 ID · {{ userId }}</p>
             <div class="user-stats">
               <span class="stat-item">
-                <strong>{{ scenarios.length }}</strong>
+                <strong>{{ pendingScenarios.length }}</strong>
                 <em>可投票</em>
               </span>
               <span class="stat-divider" />
@@ -45,22 +45,11 @@
             </div>
           </div>
         </div>
-
-        <div class="quick-grid">
-          <button type="button" class="quick-item" @click="router.push('/home')">
-            <span class="quick-icon home"><van-icon name="home-o" /></span>
-            <span>附近分析</span>
-          </button>
-          <button type="button" class="quick-item" @click="router.push('/life-circle')">
-            <span class="quick-icon life"><van-icon name="location-o" /></span>
-            <span>生活圈</span>
-          </button>
-        </div>
       </section>
 
-      <section class="hotspot-banner">
+      <section v-if="hotspots.length" class="hotspot-banner">
         <div class="banner-inner">
-          <van-icon name="arrow-left" class="nav-arrow left" />
+          <van-icon name="volume-o" class="banner-icon" />
           <van-swipe
             class="hotspot-swipe"
             :autoplay="4000"
@@ -89,64 +78,33 @@
           color="#1989fa"
           title-active-color="#1989fa"
           line-width="24"
+          @change="onProfileTabChange"
         >
           <van-tab title="待投票" name="vote_pending">
             <section class="content-section">
               <van-pull-refresh v-model="voteRefreshing" @refresh="onVoteRefresh">
-                <van-skeleton v-if="voteLoading && !scenarios.length" title :row="4" />
+                <van-skeleton v-if="voteLoading && !pendingScenarios.length" title :row="4" />
                 <van-empty
-                  v-else-if="!voteLoading && !scenarios.length"
+                  v-else-if="!voteLoading && !pendingScenarios.length"
                   image="default"
                   description="暂无开放投票的改造方案"
                 />
                 <div v-else class="card-list">
-                  <article
-                    v-for="(item, index) in scenarios"
+                  <ProfileScenarioCard
+                    v-for="(item, index) in pendingScenarios"
                     :key="item.id"
-                    class="scenario-card"
-                    @click="openScenario(item)"
-                  >
-                    <div class="scenario-head">
-                      <span class="scenario-tag">方案 {{ index + 1 }}</span>
-                    </div>
-                    <h3 class="scenario-title">{{ displayName(item.name) }}</h3>
-                    <p class="scenario-desc">{{ item.desc || '点击查看方案详情并投票' }}</p>
-
-                    <div class="scenario-info-row">
-                      <span class="info-item">
-                        <van-icon name="friends-o" /> 参与人数：{{ voteTotal(item) }} 人
-                      </span>
-                      <span class="info-item countdown">
-                        <van-icon name="clock-o" /> 倒计时：{{ item.countdown }} 天
-                      </span>
-                    </div>
-
-                    <div class="progress-block">
-                      <div class="progress-labels">
-                        <span class="label-agree">支持 {{ agreePercent(item) }}%</span>
-                        <span class="label-count">
-                          <span class="text-agree">{{ item.agree }} 赞</span>
-                          <span class="text-sep"> · </span>
-                          <span class="text-disagree">{{ item.disagree }} 反对</span>
-                        </span>
-                      </div>
-                      <div class="progress-track">
-                        <div
-                          class="progress-fill agree"
-                          :style="{ width: agreePercent(item) + '%' }"
-                        />
-                      </div>
-                    </div>
-
-                    <div class="scenario-foot">
-                      <div class="vote-pills">
-                        <span class="pill agree"><van-icon name="good-job-o" /> {{ item.agree }}</span>
-                        <span class="pill disagree"><van-icon name="close" /> {{ item.disagree }}</span>
-                </div>
-                <span v-if="item.hasVoted" class="vote-status-done">已投票 ✔️</span>
-                <span v-else class="vote-cta" @click.stop="onVoteClick(item)">去投票</span>
-              </div>
-            </article>
+                    :index="index"
+                    :title="displayName(item.name)"
+                    :desc="item.desc || '查看方案详情并参与投票'"
+                    :deadline="deadlineText(item)"
+                    :urgent="item.countdown > 0 && item.countdown <= 1"
+                    :agree-percent="agreePercent(item)"
+                    :vote-summary="`${voteTotal(item)} 人参与 · ${item.agree} 赞 / ${item.disagree} 反对`"
+                    :agree-width="agreePercent(item)"
+                    :has-voted="item.hasVoted"
+                    @open="openScenario(item)"
+                    @vote="onVoteClick(item)"
+                  />
                 </div>
               </van-pull-refresh>
             </section>
@@ -167,19 +125,19 @@
                   @click="openHistoryDetail(item)"
                 >
                   <div class="history-head">
-                    <h3 class="history-title">{{ item.name }}</h3>
+                    <h3 class="history-title">{{ displayName(item.name) }}</h3>
                     <span
                       class="history-status-tag"
-                      :class="item.status === 'passed' ? 'passed' : 'rejected'"
+                      :class="historyStatusClass(item.status)"
                     >
-                      {{ item.status === 'passed' ? '已通过 ✅' : '未通过 ❌' }}
+                      {{ historyStatusLabel(item.status) }}
                     </span>
                   </div>
                   <div class="history-body">
                     <div class="history-stat">
                       <span class="stat-label">最终支持率</span>
-                      <span class="stat-value" :class="item.status === 'passed' ? 'passed' : 'rejected'">
-                        {{ Math.round((item.agree / item.total) * 100) }}%
+                      <span class="stat-value" :class="historyStatusClass(item.status)">
+                        {{ item.total > 0 ? Math.round((item.agree / item.total) * 100) : 0 }}%
                       </span>
                     </div>
                     <p class="history-summary">
@@ -187,7 +145,7 @@
                     </p>
                   </div>
                   <div class="history-foot">
-                    <span class="history-date">{{ item.date }}</span>
+                    <span class="history-date">{{ item.date || '日期待定' }}</span>
                     <span class="history-more">查看详情 <van-icon name="arrow" /></span>
                   </div>
                 </article>
@@ -232,33 +190,19 @@
                   </van-button>
                 </van-empty>
                 <div v-else class="card-list">
-                  <article
+                  <ProfileFeedbackCard
                     v-for="item in filteredFeedbacks"
                     :key="item.id"
-                    class="feedback-card-v2"
+                    :type="item.type"
+                    :status-label="item.statusLabel"
+                    :status-class="statusClass(item.status)"
+                    :content="item.content"
+                    :address="item.address"
+                    :image-url="item.imageUrl"
+                    :show-adopt-tip="item.status === 'adopted'"
+                    :time-text="formatTime(item.time || '')"
                     @click="openFeedbackDetail(item)"
-                  >
-                    <div class="fb-head">
-                      <h3 class="fb-title">{{ item.title }}</h3>
-                      <span class="status-chip" :class="statusClass(item.status)">
-                        {{ item.statusLabel }}
-                      </span>
-                    </div>
-                    <div class="fb-meta">
-                      <span class="fb-time">{{ formatTime(item.time || '') }}</span>
-                    </div>
-                    <p class="fb-preview">{{ item.content }}</p>
-                    
-                    <div v-if="item.status === 'adopted'" class="fb-adopt-tip">
-                      <van-icon name="like" color="#07c160" />
-                      <span>感谢您的建议，我们已采纳！</span>
-                    </div>
-
-                    <div class="fb-foot">
-                      <span class="fb-type-tag">{{ item.type }}</span>
-                      <span class="fb-more">详情 <van-icon name="arrow" /></span>
-                    </div>
-                  </article>
+                  />
                 </div>
               </van-pull-refresh>
             </section>
@@ -266,33 +210,46 @@
 
           <van-tab title="即将开启" name="vote_upcoming">
             <section class="content-section">
-              <van-empty
-                v-if="!upcomingScenarios.length"
-                image="clock-o"
-                description="下一轮城市改造计划正在筹备中，敬请期待！"
+              <van-skeleton
+                v-if="upcomingLoading && !upcomingScenarios.length"
+                title
+                :row="3"
+                class="upcoming-skeleton"
               />
-              <div v-else class="card-list">
-                <article
-                  v-for="item in upcomingScenarios"
-                  :key="item.id"
-                  class="upcoming-card"
-                >
-                  <div class="upcoming-head">
-                    <span class="upcoming-tag">预告</span>
-                    <span class="upcoming-countdown">预计 {{ item.waitDays }} 天后开启</span>
-                  </div>
-                  <h3 class="upcoming-title">{{ item.name }}</h3>
-                  <p class="upcoming-desc">{{ item.desc }}</p>
-                  <div class="upcoming-foot">
-                    <div class="upcoming-info">
-                      <van-icon name="bullhorn-o" /> 开启后将推送系统通知
-                    </div>
-                    <button class="remind-btn" @click="onRemindMe(item)">
-                      <van-icon name="bell" /> 提醒我
-                    </button>
-                  </div>
-                </article>
+              <div v-else-if="!upcomingScenarios.length" class="upcoming-empty">
+                <div class="upcoming-empty-icon" aria-hidden="true">
+                  <van-icon name="clock-o" />
+                </div>
+                <h3 class="upcoming-empty-title">改造方案筹备中</h3>
+                <p class="upcoming-empty-desc">
+                  下一轮城市改造计划正在筹备，公示开启后会在本页展示，并第一时间通知您参与。
+                </p>
               </div>
+              <van-pull-refresh
+                v-else
+                v-model="upcomingRefreshing"
+                @refresh="onUpcomingRefresh"
+              >
+                <div class="card-list">
+                  <article
+                    v-for="item in upcomingScenarios"
+                    :key="item.id"
+                    class="upcoming-card"
+                  >
+                    <div class="upcoming-head">
+                      <span class="upcoming-tag">预告</span>
+                      <span class="upcoming-countdown">{{ upcomingCountdownText(item.waitDays) }}</span>
+                    </div>
+                    <h3 class="upcoming-title">{{ displayName(item.name) }}</h3>
+                    <p class="upcoming-desc">{{ item.desc || '方案详情筹备中，敬请关注后续公示。' }}</p>
+                    <div class="upcoming-foot">
+                      <div class="upcoming-info">
+                        <van-icon name="bell" /> 开启后将推送系统通知
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              </van-pull-refresh>
             </section>
           </van-tab>
         </van-tabs>
@@ -355,7 +312,7 @@
             <span class="value">{{ selectedHistory.total }}</span>
           </div>
         </div>
-        <div class="detail-progress">
+        <div v-if="selectedHistory.total > 0" class="detail-progress">
           <div class="progress-track">
             <div
               class="progress-fill agree"
@@ -372,9 +329,27 @@
           </div>
         </div>
         <div class="detail-result" :class="selectedHistory.status">
-          <van-icon :name="selectedHistory.status === 'passed' ? 'passed' : 'close'" />
+          <van-icon
+            :name="
+              selectedHistory.status === 'passed'
+                ? 'passed'
+                : selectedHistory.status === 'rejected'
+                  ? 'close'
+                  : selectedHistory.status === 'ongoing'
+                    ? 'volume-o'
+                    : 'clock-o'
+            "
+          />
           <span>
-            该方案最终结果为：{{ selectedHistory.status === 'passed' ? '已通过' : '未通过' }}
+            {{
+              selectedHistory.status === 'passed'
+                ? '该方案最终结果为：已通过'
+                : selectedHistory.status === 'rejected'
+                  ? '该方案最终结果为：未通过'
+                  : selectedHistory.status === 'ongoing'
+                    ? '该方案仍在投票中，结果待公示'
+                    : '该方案暂无投票结果'
+            }}
           </span>
         </div>
       </div>
@@ -438,7 +413,10 @@ import { getCurrentUser } from '@/api/auth'
 import { getMyFeedbacks, getUpcomingScenarios, getHistoryVotes, getScenarios } from '@/api'
 import type { FeedbackListItemDto, ScenarioDto } from '@/api/types'
 import { clearAuth, getUserInfo, setAuthInfo } from '@/utils/token'
+import ProfileScenarioCard from '@/components/ProfileScenarioCard.vue'
+import ProfileFeedbackCard from '@/components/ProfileFeedbackCard.vue'
 import { resolveMediaUrl } from '@/utils/mediaUrl'
+import { formatDateTimeShort } from '@/utils/feedbackDisplay'
 
 const DEFAULT_AVATAR =
   'https://fastly.jsdelivr.net/npm/@vant/assets/cat.jpeg'
@@ -475,7 +453,7 @@ interface HistoryVoteItem {
   agree: number
   disagree: number
   total: number
-  status: 'passed' | 'rejected'
+  status: 'ongoing' | 'passed' | 'rejected' | 'pending'
   date: string
 }
 
@@ -500,6 +478,10 @@ const nickname = computed(() => userStore.nickname)
 const userId = computed(() => userStore.userId ?? '-')
 const points = computed(() => userStore.points)
 const ranking = computed(() => userStore.ranking)
+const hasRank = computed(() => ranking.value > 0)
+const rankText = computed(() =>
+  hasRank.value ? `第 ${ranking.value} 名` : '暂未上榜'
+)
 
 const activeTab = ref<'vote_pending' | 'vote_history' | 'feedback' | 'vote_upcoming'>('vote_pending')
 const scenarios = ref<ScenarioItem[]>([])
@@ -519,22 +501,92 @@ const filteredFeedbacks = computed(() => {
   return myFeedbacks.value.filter((item) => item.status === fbFilter.value)
 })
 
+const pendingScenarios = computed(() => scenarios.value.filter((item) => !item.hasVoted))
+
+const resolveHistoryStatus = (
+  item: ScenarioDto,
+  agree: number,
+  disagree: number,
+  total: number
+): HistoryVoteItem['status'] => {
+  if (item.ongoing) return 'ongoing'
+  if (total === 0) return 'pending'
+  return agree > disagree ? 'passed' : 'rejected'
+}
+
+const historyStatusLabel = (status: HistoryVoteItem['status']) => {
+  if (status === 'ongoing') return '投票进行中'
+  if (status === 'passed') return '已通过'
+  if (status === 'rejected') return '未通过'
+  return '暂无结果'
+}
+
+const historyStatusClass = (status: HistoryVoteItem['status']) => {
+  if (status === 'ongoing') return 'ongoing'
+  if (status === 'passed') return 'passed'
+  if (status === 'rejected') return 'rejected'
+  return 'pending'
+}
+
+const onProfileTabChange = (name: string | number) => {
+  if (name === 'vote_history') fetchHistoryVotes()
+  if (name === 'vote_pending') fetchScenarios()
+  if (name === 'vote_upcoming') fetchUpcomingScenarios()
+}
+
 const voteLoading = ref(false)
+const upcomingLoading = ref(false)
 const fbLoading = ref(false)
 const voteRefreshing = ref(false)
+const upcomingRefreshing = ref(false)
 const fbRefreshing = ref(false)
 
-const hotspots = [
-  { id: 1, text: '🔥 凌水路改造方案投票中，已有 328 人参与' },
-  { id: 2, text: '🎉 软件园照明方案已获通过，预计下月动工' },
-  { id: 3, text: '📢 下周将开启“滨河公园”改造投票' },
-]
+/** 热议条优先用真实投票数据，避免写死人数造成不信任感 */
+const hotspots = computed(() => {
+  if (scenarios.value.length > 0) {
+    return scenarios.value.slice(0, 3).map((item) => {
+      const total = voteTotal(item)
+      const text =
+        total > 0
+          ? `${displayName(item.name)}投票中，已有 ${total} 人参与`
+          : `${displayName(item.name)}正在征集意见，欢迎参与`
+      return { id: item.id, text, scenarioId: item.id }
+    })
+  }
+  if (upcomingScenarios.value.length > 0) {
+    return upcomingScenarios.value.slice(0, 2).map((item) => ({
+      id: item.id,
+      text:
+        item.waitDays > 0
+          ? `${displayName(item.name)}预计 ${item.waitDays} 天后开启`
+          : `${displayName(item.name)}即将开启，敬请关注`,
+      scenarioId: null as number | null,
+    }))
+  }
+  return [
+    {
+      id: 0,
+      text: '参与方案投票与建议反馈，一起共建更好城市',
+      scenarioId: null as number | null,
+    },
+  ]
+})
 
-const onHotspotClick = (item: any) => {
-  alert('查看详情: ' + item.text)
+const onHotspotClick = (item: { scenarioId: number | null }) => {
+  if (item.scenarioId) {
+    router.push(`/scenario/${item.scenarioId}`)
+    return
+  }
+  activeTab.value = scenarios.value.length ? 'vote_pending' : 'vote_upcoming'
 }
 
 const displayName = (name: string) => name.replace(/^【演示】\s*/, '')
+
+const upcomingCountdownText = (days: number) => {
+  if (days <= 0) return '开启日期待定'
+  if (days === 1) return '预计明天开启'
+  return `预计 ${days} 天后开启`
+}
 
 const voteTotal = (item: ScenarioItem) => item.agree + item.disagree
 
@@ -544,13 +596,20 @@ const agreePercent = (item: ScenarioItem) => {
   return Math.round((item.agree / total) * 100)
 }
 
+/** 没有真实截止日时，不展示「倒计时 0 天」，避免误以为已过期 */
+const deadlineText = (item: ScenarioItem) => {
+  if (item.countdown <= 0) return '投票进行中'
+  if (item.countdown === 1) return '今天截止'
+  return `还剩 ${item.countdown} 天`
+}
+
 const statusClass = (status: string) => {
   if (status === 'adopted') return 'chip-success'
   if (status === 'rejected') return 'chip-closed'
   return 'chip-warning'
 }
 
-const formatTime = (time: string) => time.replace('T', ' ').slice(0, 16)
+const formatTime = formatDateTimeShort
 
 onMounted(() => {
   loadUserInfo()
@@ -564,6 +623,9 @@ onMounted(() => {
 onActivated(() => {
   loadUserInfo()
   fetchUserStats()
+  fetchScenarios()
+  fetchHistoryVotes()
+  fetchUpcomingScenarios()
 })
 
 const loadUserInfo = async () => {
@@ -601,31 +663,41 @@ const fetchUserStats = async () => {
 const fetchHistoryVotes = async () => {
   try {
     const list = await getHistoryVotes()
-    historyVotes.value = (list ?? []).map((item: ScenarioDto) => ({
-      id: item.id,
-      name: item.name,
-      agree: item.agreeCount ?? 0,
-      disagree: item.disagreeCount ?? 0,
-      total: (item.agreeCount ?? 0) + (item.disagreeCount ?? 0),
-      status: (item.agreeCount ?? 0) > (item.disagreeCount ?? 0) ? 'passed' : 'rejected',
-      date: item.date || new Date().toISOString().split('T')[0],
-    }))
+    historyVotes.value = (list ?? []).map((item: ScenarioDto) => {
+      const agree = item.agreeCount ?? 0
+      const disagree = item.disagreeCount ?? 0
+      const total = agree + disagree
+      return {
+        id: item.id,
+        name: item.name,
+        agree,
+        disagree,
+        total,
+        status: resolveHistoryStatus(item, agree, disagree, total),
+        date: item.date ?? '',
+      }
+    })
   } catch {
     historyVotes.value = []
+    showToast('历史投票加载失败')
   }
 }
 
 const fetchUpcomingScenarios = async () => {
+  upcomingLoading.value = true
   try {
     const list = await getUpcomingScenarios()
     upcomingScenarios.value = (list ?? []).map((item: ScenarioDto) => ({
       id: item.id,
       name: item.name,
       desc: item.description || '',
-      waitDays: item.waitDays || 7,
+      waitDays: item.waitDays ?? 0,
     }))
   } catch {
     upcomingScenarios.value = []
+    showToast('即将开启列表加载失败')
+  } finally {
+    upcomingLoading.value = false
   }
 }
 
@@ -640,12 +712,13 @@ const fetchScenarios = async () => {
         desc: item.description || '',
         agree: item.agreeCount || 0,
         disagree: item.disagreeCount || 0,
-        countdown: item.waitDays || 0,
-        hasVoted: false,
+        countdown: item.waitDays && item.waitDays > 0 ? item.waitDays : 0,
+        hasVoted: Boolean(item.hasVoted),
       }
     })
   } catch {
     scenarios.value = []
+    showToast('方案列表加载失败')
   } finally {
     voteLoading.value = false
   }
@@ -655,22 +728,27 @@ const fetchFeedbacks = async () => {
   fbLoading.value = true
   try {
     const list = await getMyFeedbacks()
-    myFeedbacks.value = (list ?? []).map((item: FeedbackListItemDto) => ({
-      id: item.id,
-      title: item.statusLabel || `${item.type}建议`,
-      type: item.type,
-      status: (item.status === 'adopted' || item.status === 'rejected' || item.status === 'processing') 
-        ? item.status 
-        : 'processing',
-      statusLabel: item.statusLabel || '处理中',
-      content: item.content,
-      time: item.time,
-      address: item.address,
-      imageUrl: item.imageUrl,
-      adminReply: (item as any).adminReply // 假设后端返回该字段
-    }))
+    myFeedbacks.value = (list ?? []).map((item: FeedbackListItemDto) => {
+      const content = item.content?.trim() || ''
+      return {
+        id: item.id,
+        title: content.length > 24 ? `${content.slice(0, 24)}…` : content || `${item.type}反馈`,
+        type: item.type,
+        status:
+          item.status === 'adopted' || item.status === 'rejected' || item.status === 'processing'
+            ? item.status
+            : 'processing',
+        statusLabel: item.statusLabel || '处理中',
+        content: item.content,
+        time: item.time,
+        address: item.address,
+        imageUrl: item.imageUrl,
+        adminReply: item.adminReply,
+      }
+    })
   } catch {
     myFeedbacks.value = []
+    showToast('反馈列表加载失败')
   } finally {
     fbLoading.value = false
   }
@@ -678,7 +756,14 @@ const fetchFeedbacks = async () => {
 
 const onVoteRefresh = async () => {
   await fetchScenarios()
+  await fetchHistoryVotes()
+  await fetchUserStats()
   voteRefreshing.value = false
+}
+
+const onUpcomingRefresh = async () => {
+  await fetchUpcomingScenarios()
+  upcomingRefreshing.value = false
 }
 
 const onFbRefresh = async () => {
@@ -698,16 +783,14 @@ const openScenario = (item: ScenarioItem) => {
 const onVoteClick = async (item: ScenarioItem) => {
   try {
     await showConfirmDialog({
-      title: '投票确认',
-      message: `您确定投给方案“${displayName(item.name)}”吗？`,
-      confirmButtonText: '确定',
-      cancelButtonText: '再想想',
+      title: '前往投票',
+      message: `进入「${displayName(item.name)}」详情页进行投票，每人每方案仅可投一次。`,
+      confirmButtonText: '前往',
+      cancelButtonText: '取消',
     })
-    userStore.updatePoints(5)
-    showToast('投票成功，积分 +5')
     openScenario(item)
   } catch {
-    // 取消投票
+    // 取消
   }
 }
 
@@ -717,8 +800,6 @@ const openFeedbackDetail = (item: FeedbackItem) => {
 }
 
 const goFeedback = () => {
-  userStore.updatePoints(5)
-  showToast('参与共建，积分 +5')
   router.push('/feedback')
 }
 
@@ -735,10 +816,6 @@ const onLogout = async () => {
   } catch {
     /* 取消 */
   }
-}
-
-const onRemindMe = (item: UpcomingScenarioItem) => {
-  alert(`已为您预约：${item.name}，我们将在开启时通知您！`)
 }
 </script>
 
@@ -805,7 +882,7 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
 .user-row {
   display: flex;
   gap: 14px;
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .avatar-block {
@@ -876,14 +953,21 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
 }
 
 .rank-badge {
-  font-size: 8px;
+  font-size: 11px;
   color: #fff;
   background: linear-gradient(90deg, #ff976a, #ed6a0c);
-  padding: 1px 6px;
+  padding: 2px 8px;
   border-radius: 20px;
   font-weight: 600;
   white-space: nowrap;
   box-shadow: 0 2px 6px rgba(237, 106, 12, 0.2);
+}
+
+.rank-badge.muted {
+  color: #8a93a3;
+  background: #f2f4f7;
+  box-shadow: none;
+  font-weight: 500;
 }
 
 .user-id {
@@ -923,54 +1007,8 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   background: #f2f3f5;
 }
 
-.quick-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  padding-top: 16px;
-  border-top: 1px solid #f2f3f5;
-}
-
-.quick-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  border: none;
-  background: none;
-  padding: 8px 0;
-  font-size: 12px;
-  color: #323233;
-  font-weight: 500;
-}
-
-.quick-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  color: #fff;
-  margin-bottom: 2px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-.quick-icon.home {
-  background: linear-gradient(135deg, #0a5fd4, #1989fa);
-}
-
-.quick-icon.life {
-  background: linear-gradient(135deg, #07c160, #39d98a);
-}
-
-.quick-icon.edit {
-  background: linear-gradient(135deg, #faab0c, #ffc107);
-}
-
 .hotspot-banner {
-  margin: 16px 14px 0;
+  margin: 12px 14px 0;
   padding: 0;
 }
 
@@ -984,10 +1022,16 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   border: 1px solid rgba(25, 137, 250, 0.12);
 }
 
+.banner-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+  color: #1989fa;
+}
+
 .hotspot-swipe {
   flex: 1;
   height: 100%;
-  margin: 0 10px;
+  margin: 0 8px;
 }
 
 .swipe-item {
@@ -999,24 +1043,17 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
 .hotspot-text {
   font-size: 13px;
   color: #1989fa;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .nav-arrow {
-  font-size: 16px;
+  font-size: 14px;
   color: #1989fa;
-  opacity: 0.8;
-}
-
-.nav-arrow.left {
-  margin-right: 4px;
-}
-
-.nav-arrow.right {
-  margin-left: 4px;
+  opacity: 0.7;
+  flex-shrink: 0;
 }
 
 .tabs-container {
@@ -1059,190 +1096,6 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   flex-direction: column;
   gap: 12px;
   padding-bottom: 8px;
-}
-
-.scenario-card {
-  background: #fff;
-  border-radius: 16px;
-  padding: 16px;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.05);
-  border: 1px solid rgba(25, 137, 250, 0.06);
-}
-
-.scenario-card:active {
-  transform: scale(0.995);
-  background: #fafcff;
-}
-
-.scenario-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.scenario-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: #1989fa;
-  background: #ecf5ff;
-  padding: 3px 8px;
-  border-radius: 6px;
-}
-
-.vote-total {
-  font-size: 11px;
-  color: #646566;
-}
-
-.vote-total.muted {
-  color: #c8c9cc;
-}
-
-.scenario-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #323233;
-  line-height: 1.4;
-  margin: 0 0 6px;
-}
-
-.scenario-desc {
-  font-size: 13px;
-  color: #969799;
-  line-height: 1.5;
-  margin: 0 0 10px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.scenario-info-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 14px;
-  background: #f7f8fa;
-  padding: 8px 12px;
-  border-radius: 8px;
-}
-
-.info-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #646566;
-}
-
-.info-item.countdown {
-  color: #ed6a0c;
-  font-weight: 500;
-}
-
-.progress-block {
-  margin-bottom: 12px;
-}
-
-.progress-labels {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-  font-size: 12px;
-}
-
-.label-agree {
-  font-size: 13px;
-  font-weight: 700;
-  color: #07c160;
-}
-
-.label-count {
-  font-size: 12px;
-  color: #969799;
-}
-
-.text-agree {
-  color: #52c41a;
-  font-weight: 600;
-}
-
-.text-disagree {
-  color: #ff4d4f;
-  font-weight: 600;
-}
-
-.text-sep {
-  color: #ebedf0;
-}
-
-.progress-track {
-  height: 8px;
-  background: #f0f0f0;
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.progress-fill.agree {
-  height: 100%;
-  background: linear-gradient(90deg, #52c41a, #00b4db);
-  border-radius: 4px;
-  transition: width 0.6s cubic-bezier(0.12, 0, 0.39, 0);
-}
-
-.scenario-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 12px;
-  border-top: 1px solid #f2f3f5;
-}
-
-.vote-pills {
-  display: flex;
-  gap: 10px;
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 20px;
-  background: #f7f8fa;
-}
-
-.pill.agree {
-  color: #ed6a0c;
-}
-
-.pill.disagree {
-  color: #ee0a24;
-}
-
-.vote-cta {
-  font-size: 13px;
-  font-weight: 600;
-  color: #fff;
-  background: linear-gradient(90deg, #1989fa, #3aa1ff);
-  padding: 8px 16px;
-  border-radius: 20px;
-  box-shadow: 0 4px 12px rgba(25, 137, 250, 0.35);
-}
-
-.vote-status-done {
-  font-size: 12px;
-  color: #07c160;
-  font-weight: 600;
-  background: #e8f8ef;
-  padding: 6px 12px;
-  border-radius: 14px;
-  display: inline-flex;
-  align-items: center;
 }
 
 .history-card {
@@ -1288,6 +1141,16 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   color: #969799;
 }
 
+.history-status-tag.pending {
+  background: #fff7e6;
+  color: #fa8c16;
+}
+
+.history-status-tag.ongoing {
+  background: rgba(25, 137, 250, 0.1);
+  color: #1989fa;
+}
+
 .history-body {
   margin-bottom: 12px;
 }
@@ -1315,6 +1178,14 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
 
 .stat-value.rejected {
   color: #faab0c;
+}
+
+.stat-value.pending {
+  color: #fa8c16;
+}
+
+.stat-value.ongoing {
+  color: #1989fa;
 }
 
 .history-summary {
@@ -1429,13 +1300,18 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   color: #ee0a24;
 }
 
+.detail-result.pending {
+  background: #fff7e6;
+  color: #fa8c16;
+}
+
 
 .upcoming-card {
   background: #fff;
   border-radius: 16px;
-  padding: 16px;
+  padding: 16px 16px 16px 20px;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.05);
-  border: 1px solid rgba(25, 137, 250, 0.05);
+  border: 1px solid rgba(25, 137, 250, 0.08);
   position: relative;
   overflow: hidden;
 }
@@ -1501,112 +1377,52 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
 
 .upcoming-info {
   font-size: 11px;
-  color: #c8c9cc;
+  color: #969799;
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.remind-btn {
-  border: 1px solid #1989fa;
-  background: #fff;
-  color: #1989fa;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 14px;
-  border-radius: 18px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.2s;
-}
-
-.remind-btn:active {
-  background: #ecf5ff;
-  transform: scale(0.95);
-}
-
-.feedback-card-v2 {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+.upcoming-empty {
+  margin: 8px 0 4px;
+  padding: 28px 20px 32px;
+  text-align: center;
   background: #fff;
   border-radius: 16px;
-  padding: 14px;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.05);
+  border: 1px dashed #ebedf0;
 }
 
-.feedback-card:active {
-  background: #fafafa;
-}
-
-.type-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+.upcoming-empty-icon {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #f0f7ff 0%, #e8f3ff 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
-  color: #fff;
-  flex-shrink: 0;
+  font-size: 36px;
+  color: #1989fa;
 }
 
-.type-icon.icon-suggest {
-  background: linear-gradient(135deg, #1989fa, #69b9ff);
-}
-
-.type-icon.icon-praise {
-  background: linear-gradient(135deg, #07c160, #39d98a);
-}
-
-.type-icon.icon-complaint {
-  background: linear-gradient(135deg, #ee0a24, #ff6b6b);
-}
-
-.fb-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.fb-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-
-.fb-type {
-  font-size: 14px;
+.upcoming-empty-title {
+  margin: 0 0 8px;
+  font-size: 16px;
   font-weight: 600;
   color: #323233;
 }
 
-.status-chip {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-weight: 500;
-}
-
-.chip-pending {
-  background: #ecf5ff;
-  color: #1989fa;
-}
-
-.chip-warning {
-  background: #fffbe6;
-  color: #faad14;
-}
-
-.chip-success {
-  background: #e8f8ef;
-  color: #07c160;
-}
-
-.chip-closed {
-  background: #f5f5f5;
+.upcoming-empty-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
   color: #969799;
+  max-width: 280px;
+  margin-inline: auto;
+}
+
+.upcoming-skeleton {
+  padding: 8px 0;
 }
 
 .fb-filter-bar {
@@ -1632,86 +1448,6 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   color: #fff;
   font-weight: 600;
   box-shadow: 0 4px 10px rgba(25, 137, 250, 0.2);
-}
-
-.feedback-card-v2 {
-  background: #fff;
-  border-radius: 16px;
-  padding: 16px;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.05);
-  border: 1px solid rgba(0, 0, 0, 0.02);
-}
-
-.fb-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.fb-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #323233;
-  margin: 0;
-}
-
-.fb-meta {
-  margin-bottom: 8px;
-}
-
-.fb-time {
-  font-size: 12px;
-  color: #c8c9cc;
-}
-
-.fb-preview {
-  font-size: 14px;
-  color: #646566;
-  line-height: 1.5;
-  margin: 0 0 12px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.fb-adopt-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: #f0fdf4;
-  padding: 8px 12px;
-  border-radius: 8px;
-  margin-bottom: 12px;
-  font-size: 12px;
-  color: #166534;
-  font-weight: 500;
-}
-
-.fb-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 12px;
-  border-top: 1px solid #f2f3f5;
-}
-
-.fb-type-tag {
-  font-size: 11px;
-  color: #1989fa;
-  background: #ecf5ff;
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-
-.fb-more {
-  font-size: 12px;
-  color: #969799;
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 
 .feedback-detail-modal {
@@ -1802,42 +1538,6 @@ const onRemindMe = (item: UpcomingScenarioItem) => {
   color: #4b5563;
   line-height: 1.6;
   margin: 0;
-}
-
-.feedback-card {
-  font-size: 14px;
-  color: #646566;
-  line-height: 1.55;
-  margin: 0 0 6px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.fb-address {
-  font-size: 12px;
-  color: #969799;
-  margin: 0 0 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fb-bottom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  color: #c8c9cc;
-}
-
-.fb-arrow {
-  color: #dcdee0;
-  font-size: 16px;
-  margin-top: 12px;
-  flex-shrink: 0;
 }
 
 .account-section {

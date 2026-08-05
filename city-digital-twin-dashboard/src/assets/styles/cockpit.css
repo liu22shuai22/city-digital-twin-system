@@ -307,6 +307,6 @@
   border-radius: 2px;
 }
 
-.dashboard-stage :deep(.cesium-widget-credits) {
+.dashboard-stage .cesium-widget-credits {
   display: none !important;
 }

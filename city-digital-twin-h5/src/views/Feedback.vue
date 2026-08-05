@@ -14,38 +14,46 @@
           <div class="hero-banner">
             <div class="hero-text">
               <h2 class="hero-title">城市共建</h2>
-              <p class="hero-desc">您的每一条建议，都会进入城市治理工单</p>
+              <p class="hero-desc">说说身边的问题或亮点，我们会跟进处理</p>
             </div>
             <div class="hero-icon" aria-hidden="true">
               <van-icon name="edit" />
             </div>
           </div>
 
-          <div class="progress-strip">
-            <div
+          <div class="progress-strip" role="list">
+            <button
               v-for="step in formSteps"
               :key="step.key"
+              type="button"
               class="progress-item"
               :class="{ done: step.done, current: step.current }"
+              role="listitem"
+              @click="scrollToStep(step.key)"
             >
               <span class="progress-dot">
                 <van-icon v-if="step.done" name="success" size="12" />
                 <span v-else class="dot-inner" />
               </span>
               <span class="progress-label">{{ step.label }}</span>
-            </div>
+            </button>
           </div>
 
           <van-form class="feedback-form">
-            <div class="form-card category-card">
+            <div
+              id="fb-step-type"
+              class="form-card category-card"
+              :class="{ focus: formSteps[0].current }"
+            >
               <div class="card-title">
                 <span>反馈分类</span>
                 <span class="required">必选</span>
               </div>
               <div class="category-tags">
-                <div
+                <button
                   v-for="item in categoryOptions"
                   :key="item.value"
+                  type="button"
                   class="category-tag"
                   :class="{ active: form.type === item.value }"
                   @click="selectCategory(item.value)"
@@ -53,40 +61,46 @@
                   <van-icon :name="item.icon" class="tag-icon" />
                   <span class="tag-text">{{ item.text }}</span>
                   <span class="tag-desc">{{ item.desc }}</span>
-                </div>
+                </button>
               </div>
             </div>
 
             <div
+              id="fb-step-loc"
               class="form-card location-card"
-              :class="{ selected: !!form.location }"
-              @click="openMapPicker"
+              :class="{ selected: !!form.location, focus: formSteps[1].current }"
             >
-              <div class="location-main">
+              <button type="button" class="location-main" @click="openMapPicker">
                 <div class="location-icon-wrap">
                   <van-icon name="location" />
                 </div>
                 <div class="location-info">
-                  <span class="location-label">反馈位置</span>
+                  <span class="location-label">
+                    反馈位置
+                    <em class="required-inline">必选</em>
+                  </span>
                   <span class="location-value" :class="{ placeholder: !form.location }">
                     {{ form.location || '点击在地图上标记位置' }}
                   </span>
                 </div>
                 <van-icon name="arrow" class="location-arrow" />
-              </div>
-              <van-button
+              </button>
+              <button
                 v-if="hasGeo"
-                size="mini"
-                plain
-                type="primary"
+                type="button"
                 class="locate-btn"
-                @click.stop="useMyLocation"
+                @click="useMyLocation"
               >
-                <van-icon name="aim" /> 用当前位置
-              </van-button>
+                <van-icon name="aim" />
+                <span>一键使用当前位置</span>
+              </button>
             </div>
 
-            <div class="form-card content-card">
+            <div
+              id="fb-step-content"
+              class="form-card content-card"
+              :class="{ focus: formSteps[2].current }"
+            >
               <div class="card-title">
                 <span>建议内容</span>
                 <span class="char-count" :class="{ warn: contentLen > 180 }">
@@ -94,12 +108,13 @@
                 </span>
               </div>
               <div v-if="form.type && contentHints.length" class="hint-chips">
-                <span
+                <button
                   v-for="hint in contentHints"
                   :key="hint"
+                  type="button"
                   class="hint-chip"
                   @click="appendHint(hint)"
-                >{{ hint }}</span>
+                >{{ hint }}</button>
               </div>
               <van-field
                 v-model="form.content"
@@ -119,7 +134,7 @@
             <div class="form-card photo-card">
               <div class="card-title">
                 <span>现场照片</span>
-                <span class="optional">选填</span>
+                <span class="optional">选填 · 有图更好跟进</span>
               </div>
               <van-uploader
                 v-model="fileList"
@@ -152,11 +167,14 @@
             round
             block
             type="primary"
+            class="submit-btn"
+            :class="{ ready: canSubmit }"
             :loading="submitting"
             :disabled="!canSubmit"
+            loading-text="正在提交…"
             @click="onSubmitClick"
           >
-            {{ canSubmit ? '提交建议' : '请完善必填项' }}
+            {{ canSubmit ? '提交建议' : nextActionLabel }}
           </van-button>
         </div>
       </van-tab>
@@ -284,6 +302,13 @@ import MapContainer from '@/components/MapContainer.vue'
 import { wgs84ToGcj02, gcj02ToWgs84 } from '@/utils/coordTransform'
 import { resolveMediaUrl } from '@/utils/mediaUrl'
 import { compressImage } from '@/utils/imageCompression'
+import { useLocationStore } from '@/stores/location'
+import { DEFAULT_MAP_CENTER } from '@/constants/mapCenter'
+import {
+  feedbackTagType,
+  feedbackStatusClass,
+  formatDateTimeShort,
+} from '@/utils/feedbackDisplay'
 
 interface FeedbackItem {
   id: number
@@ -298,6 +323,7 @@ interface FeedbackItem {
 
 const route = useRoute()
 const router = useRouter()
+const locationStore = useLocationStore()
 const activeTab = ref('form')
 const listLoading = ref(false)
 const refreshing = ref(false)
@@ -356,38 +382,43 @@ const formSteps = computed(() => {
 })
 
 const submitHint = computed(() => {
-  if (!form.value.type) return '请先选择反馈分类'
-  if (!form.value.location) return '请在地图上标记反馈位置'
-  if (!contentLen.value) return '请填写建议内容'
+  if (!form.value.type) return '下一步：选择反馈分类'
+  if (!form.value.location) return '下一步：标记反馈发生的位置'
+  if (!contentLen.value) return '下一步：简单写几句具体情况'
   return ''
 })
 
+const nextActionLabel = computed(() => {
+  if (!form.value.type) return '请选择分类'
+  if (!form.value.location) return '请先标记位置'
+  if (!contentLen.value) return '请填写内容'
+  return '请完善必填项'
+})
+
+const scrollToStep = (key: string) => {
+  const idMap: Record<string, string> = {
+    type: 'fb-step-type',
+    loc: 'fb-step-loc',
+    content: 'fb-step-content',
+  }
+  const el = document.getElementById(idMap[key] || '')
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
 const showMapPopup = ref(false)
-const myLng = ref(116.4074)
-const myLat = ref(39.9042)
-const mapCenter = ref<[number, number]>([39.9042, 116.4074])
+const myLng = ref(DEFAULT_MAP_CENTER.lng)
+const myLat = ref(DEFAULT_MAP_CENTER.lat)
+const [initGcjLng, initGcjLat] = wgs84ToGcj02(DEFAULT_MAP_CENTER.lng, DEFAULT_MAP_CENTER.lat)
+const mapCenter = ref<[number, number]>([initGcjLat, initGcjLng])
 const selectMarkers = ref<{ lat: number; lng: number }[]>([])
 const pendingLocation = ref<{ lat: number; lng: number } | null>(null)
 
 const myFeedbacks = ref<FeedbackItem[]>([])
 const feedbackCount = computed(() => myFeedbacks.value.length)
 
-const tagType = (type: string) => {
-  if (type === '点赞') return 'success'
-  if (type === '投诉') return 'danger'
-  return 'primary'
-}
-
-const statusClass = (status: string) => {
-  if (status === 'reviewed' || status === '已处理') return 'success'
-  if (status === 'closed' || status === '已关闭') return 'closed'
-  return 'pending'
-}
-
-const formatTime = (time: string) => {
-  if (!time) return ''
-  return time.replace('T', ' ').slice(0, 16)
-}
+const tagType = feedbackTagType
+const statusClass = feedbackStatusClass
+const formatTime = formatDateTimeShort
 
 const applyLocation = async (gcjLat: number, gcjLng: number, silent = false) => {
   const [wgsLng, wgsLat] = gcj02ToWgs84(gcjLng, gcjLat)
@@ -406,11 +437,25 @@ const applyLocation = async (gcjLat: number, gcjLng: number, silent = false) => 
     form.value.location = `已标记（${gcjLat.toFixed(4)}, ${gcjLng.toFixed(4)}）`
   } finally {
     resolvingAddress.value = false
+    locationStore.setLocation({
+      lng: wgsLng,
+      lat: wgsLat,
+      address: form.value.address || form.value.location || undefined,
+    })
     if (!silent) showToast('位置已更新')
   }
 }
 
 onMounted(async () => {
+  const qType = String(route.query.category ?? route.query.type ?? '')
+  if (['建议', '点赞', '投诉'].includes(qType)) {
+    form.value.type = qType
+  }
+  const qContent = String(route.query.content ?? '')
+  if (qContent.trim()) {
+    form.value.content = qContent.trim().slice(0, 200)
+  }
+
   const qLng = parseFloat(String(route.query.lng ?? ''))
   const qLat = parseFloat(String(route.query.lat ?? ''))
   if (!Number.isNaN(qLng) && !Number.isNaN(qLat)) {
@@ -420,7 +465,7 @@ onMounted(async () => {
     mapCenter.value = [gcjLat, gcjLng]
     hasGeo.value = true
     await applyLocation(gcjLat, gcjLng, true)
-    showToast('已带入附近页选点位置')
+    showToast('已带入助手选点位置')
     return
   }
 
@@ -487,25 +532,24 @@ const onRefresh = async () => {
   refreshing.value = false
 }
 
-const beforeRead = async (file: any) => {
+const beforeRead = async (file: File | File[]) => {
   const f = Array.isArray(file) ? file[0] : file
   if (!f) return undefined
-  
-  // 如果大于 1MB，进行前端压缩
+
+  // 大于 1MB 时前端压缩；async beforeRead 不能返回 true，否则会当作 Blob 传给 FileReader
   if (f.size > 1 * 1024 * 1024) {
     try {
-      const compressedFile = await compressImage(f, {
+      return await compressImage(f, {
         maxWidth: 1280,
         maxHeight: 1280,
-        quality: 0.8
+        quality: 0.8,
       })
-      return compressedFile
     } catch (e) {
       console.error('图片压缩失败:', e)
       return f
     }
   }
-  return true
+  return undefined
 }
 
 const onOversize = () => showToast('图片不能超过 10MB')
@@ -525,6 +569,7 @@ const onAfterRead = async (item: UploaderFileListItem | UploaderFileListItem[]) 
   } catch {
     fileList.value = []
     form.value.image = ''
+    showToast('图片上传失败，请重试')
   }
 }
 
@@ -602,6 +647,7 @@ const fetchFeedbacks = async () => {
     }))
   } catch {
     myFeedbacks.value = []
+    showToast('反馈列表加载失败')
   } finally {
     listLoading.value = false
   }
@@ -653,48 +699,50 @@ const openFeedback = (item: { id: number }) => {
 
 /* Hero */
 .hero-banner {
-  margin: 12px 12px 0;
-  padding: 18px 16px;
+  margin: 10px 12px 0;
+  padding: 14px 16px;
   border-radius: 14px;
   background: linear-gradient(135deg, #1989fa 0%, #3aa1ff 55%, #69b9ff 100%);
   display: flex;
   justify-content: space-between;
   align-items: center;
   color: #fff;
-  box-shadow: 0 6px 20px rgba(25, 137, 250, 0.28);
+  box-shadow: 0 6px 18px rgba(25, 137, 250, 0.24);
 }
 
 .hero-title {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
-  margin-bottom: 6px;
-  letter-spacing: 0.5px;
+  margin: 0 0 4px;
+  letter-spacing: 0.4px;
 }
 
 .hero-desc {
+  margin: 0;
   font-size: 12px;
   opacity: 0.92;
   line-height: 1.45;
-  max-width: 220px;
+  max-width: 240px;
 }
 
 .hero-icon {
-  width: 48px;
-  height: 48px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.2);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
+  font-size: 22px;
+  flex-shrink: 0;
 }
 
 /* Progress */
 .progress-strip {
   display: flex;
   justify-content: space-between;
-  margin: 14px 20px 4px;
-  padding: 0 8px;
+  margin: 12px 16px 2px;
+  padding: 0 4px;
 }
 
 .progress-item {
@@ -704,6 +752,10 @@ const openFeedback = (item: { id: number }) => {
   align-items: center;
   gap: 6px;
   position: relative;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
 }
 
 .progress-item:not(:last-child)::after {
@@ -776,6 +828,13 @@ const openFeedback = (item: { id: number }) => {
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.05);
+  border: 1.5px solid transparent;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.form-card.focus {
+  border-color: rgba(25, 137, 250, 0.35);
+  box-shadow: 0 4px 18px rgba(25, 137, 250, 0.1);
 }
 
 .card-title {
@@ -828,6 +887,9 @@ const openFeedback = (item: { id: number }) => {
   background: #f7f8fa;
   border: 1.5px solid transparent;
   transition: transform 0.15s, border-color 0.15s, background 0.15s;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
 }
 
 .category-tag:active {
@@ -866,12 +928,13 @@ const openFeedback = (item: { id: number }) => {
 
 /* Location */
 .location-card {
-  padding: 14px 16px;
-  cursor: pointer;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .location-card.selected {
-  border: 1px solid #b3d8ff;
   background: linear-gradient(180deg, #fff 0%, #f8fbff 100%);
 }
 
@@ -879,6 +942,12 @@ const openFeedback = (item: { id: number }) => {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  cursor: pointer;
 }
 
 .location-icon-wrap {
@@ -905,6 +974,15 @@ const openFeedback = (item: { id: number }) => {
 .location-label {
   font-size: 12px;
   color: #969799;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.required-inline {
+  font-style: normal;
+  font-size: 11px;
+  color: #ee0a24;
 }
 
 .location-value {
@@ -917,7 +995,7 @@ const openFeedback = (item: { id: number }) => {
 }
 
 .location-value.placeholder {
-  color: #c8c9cc;
+  color: #b0b7c3;
   font-weight: 400;
 }
 
@@ -927,8 +1005,23 @@ const openFeedback = (item: { id: number }) => {
 }
 
 .locate-btn {
-  margin-top: 10px;
-  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px dashed rgba(25, 137, 250, 0.45);
+  background: #f5faff;
+  color: #1989fa;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.locate-btn:active {
+  background: #ecf5ff;
 }
 
 /* Content */
@@ -943,9 +1036,11 @@ const openFeedback = (item: { id: number }) => {
   font-size: 12px;
   color: #1989fa;
   background: #ecf5ff;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 14px;
   line-height: 1.4;
+  border: none;
+  cursor: pointer;
 }
 
 .hint-chip:active {
@@ -1002,7 +1097,7 @@ const openFeedback = (item: { id: number }) => {
 }
 
 .form-bottom-spacer {
-  height: 88px;
+  height: 118px;
 }
 
 /* Submit */
@@ -1010,34 +1105,37 @@ const openFeedback = (item: { id: number }) => {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 50px;
+  bottom: var(--app-tabbar-reserve);
   padding: 8px 16px 10px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  background: rgba(240, 242, 245, 0.96);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
   z-index: 10;
-  border-top: 1px solid rgba(0, 0, 0, 0.04);
+  border-top: 1px solid #ebedf0;
+  box-shadow: 0 -6px 18px rgba(15, 40, 90, 0.05);
 }
 
 .submit-hint {
   font-size: 12px;
-  color: #969799;
+  color: #8a93a3;
   text-align: center;
-  margin-bottom: 8px;
+  margin: 0 0 8px;
 }
 
-.submit-bar :deep(.van-button--primary) {
+.submit-bar :deep(.submit-btn.van-button--primary) {
   height: 46px;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   border: none;
+  background: #c8c9cc;
+  box-shadow: none;
+}
+
+.submit-bar :deep(.submit-btn.ready.van-button--primary) {
   background: linear-gradient(90deg, #1989fa, #3aa1ff);
-  box-shadow: 0 4px 14px rgba(25, 137, 250, 0.4);
+  box-shadow: 0 4px 14px rgba(25, 137, 250, 0.35);
 }
 
 .submit-bar :deep(.van-button--disabled) {
-  background: #c8c9cc;
-  box-shadow: none;
   opacity: 1;
 }
 

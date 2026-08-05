@@ -5,7 +5,7 @@
         variant="float"
         :title="locationTitle"
         :subtitle="locationSubtitle"
-        range-badge="1.17km"
+        :range-badge="rangeBadgeText"
         :stats="facilityStatsLabel"
         :locating="isLocating"
         :analyzing="loading && !isMapDragging"
@@ -27,17 +27,6 @@
         <span class="crosshair-ring" />
       </div>
 
-      <div class="map-legend">
-        <span class="legend-item"><i class="dot center" />查询中心</span>
-        <span
-          v-for="leg in legendCategories"
-          :key="leg.label"
-          class="legend-item"
-        >
-          <i class="dot" :style="{ background: leg.color }" />{{ leg.label }}
-        </span>
-      </div>
-
       <div class="category-float">
         <div class="category-scroll">
           <button
@@ -50,6 +39,9 @@
           >
             <span class="chip-dot" :style="{ background: cat.color }" />
             <span>{{ cat.label }}</span>
+            <em v-if="activeTab === 'all' && cat.name !== 'all' && categoryCount(cat.name) > 0" class="chip-count">
+              {{ categoryCount(cat.name) }}
+            </em>
           </button>
         </div>
       </div>
@@ -60,37 +52,16 @@
       :class="{ collapsed: panelSnap === 'collapsed', dragging: isDraggingPanel }"
       :style="{ height: panelHeightPx + 'px' }"
     >
-      <div
-        class="panel-drag"
-        @touchstart.passive="onTouchStart"
+      <BottomPanelHandle
+        :panel-snap="panelSnap"
+        hint="上下拖动调节高度 · 双击全屏"
+        @touchstart="onTouchStart"
         @touchmove="onTouchMove"
         @touchend="onTouchEnd"
         @mousedown="onMouseDown"
-        @click="onHandleTap"
-      >
-        <span class="drag-bar" />
-        <div class="snap-dots">
-          <button
-            type="button"
-            class="snap-dot"
-            :class="{ active: panelSnap === 'collapsed' }"
-            @click.stop="onSnapDotClick('collapsed', $event)"
-          />
-          <button
-            type="button"
-            class="snap-dot"
-            :class="{ active: panelSnap === 'half' }"
-            @click.stop="onSnapDotClick('half', $event)"
-          />
-          <button
-            type="button"
-            class="snap-dot"
-            :class="{ active: panelSnap === 'full' }"
-            @click.stop="onSnapDotClick('full', $event)"
-          />
-        </div>
-        <span class="drag-hint-text">拖动调节 · 双击全屏</span>
-      </div>
+        @tap="onHandleTap"
+        @snap="onSnapDotClick"
+      />
 
       <div v-show="panelExpanded" class="panel-body">
         <van-loading v-if="loading && !facilities.length" size="20px" vertical class="panel-loading">
@@ -102,20 +73,32 @@
             <div class="stat-cards">
               <div class="stat-card primary">
                 <van-icon name="clock-o" />
-                <div>
+                <div class="stat-text">
                   <span class="stat-value">{{ walkMinutes }}</span>
                   <span class="stat-unit">分钟步行圈</span>
                 </div>
               </div>
-              <div class="stat-card">
+              <div class="stat-card" :class="{ empty: !facilities.length }">
                 <van-icon name="location-o" />
-                <div>
+                <div class="stat-text">
                   <span class="stat-value">{{ facilities.length }}</span>
                   <span class="stat-unit">处设施</span>
                 </div>
               </div>
-              <button type="button" class="refresh-btn" :disabled="loading" @click="fetchFacilities">
+            </div>
+            <div class="panel-range-row">
+              <p class="panel-range-tip">
+                约 {{ rangeKmText }} 公里范围 · 拖动地图可换查询中心
+              </p>
+              <button
+                type="button"
+                class="refresh-btn"
+                :disabled="loading"
+                aria-label="刷新设施"
+                @click="fetchFacilities"
+              >
                 <van-icon name="replay" :class="{ spinning: loading }" />
+                <span>刷新</span>
               </button>
             </div>
 
@@ -131,16 +114,23 @@
             </div>
           </div>
 
-          <ExplorationEmptyState
-            v-if="!facilities.length && !loading && showEmptyState"
-            :category="activeTab"
-            :category-label="getCategoryLabel(activeTab)"
-            @explore="handleExplore"
-            @switch="cycleCategory"
-            @hot-search="handleHotSearch"
-            @category-change="handleCategoryChange"
-            @close="showEmptyState = false"
-          />
+          <div v-if="!facilities.length" class="panel-empty">
+            <p class="panel-empty-title">业务库暂未收录此处{{ emptyCategoryHint }}</p>
+            <p class="panel-empty-desc">
+              地图上看到的地名来自底图标注，不等于本系统已收录。可前往有演示数据的默认区域，或拖动地图换点后再试。
+            </p>
+            <div class="panel-empty-actions">
+              <button type="button" class="empty-btn ghost" @click="cycleCategory">
+                换个分类
+              </button>
+              <button type="button" class="empty-btn ghost" @click="relocate">
+                回到定位
+              </button>
+              <button type="button" class="empty-btn solid" @click="goDefaultCenter">
+                前往默认区域
+              </button>
+            </div>
+          </div>
 
           <div v-else class="facility-list">
             <div
@@ -210,29 +200,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import MapContainer, { type MapMarkerItem } from '@/components/MapContainer.vue'
 import LocationBar from '@/components/LocationBar.vue'
+import BottomPanelHandle from '@/components/BottomPanelHandle.vue'
 import { getAroundFacilities } from '@/api'
 import { showToast } from 'vant'
-import { wgs84ToGcj02, gcj02ToWgs84 } from '@/utils/coordTransform'
-import { DEFAULT_MAP_CENTER } from '@/constants/demoLocation'
+import { wgs84ToGcj02 } from '@/utils/coordTransform'
 import {
   FACILITY_CATEGORIES,
-  FACILITY_LEGEND,
   LABEL_TO_CATEGORY,
   categoryColor,
   categoryIcon,
 } from '@/utils/facilityCategory'
 import { useBottomPanel } from '@/composables/useBottomPanel'
-import ExplorationEmptyState from '@/components/ExplorationEmptyState.vue'
+import {
+  useMapQueryPoint,
+  type SetQueryPointOptions,
+} from '@/composables/useMapQueryPoint'
 
 const QUERY_WALK_M = 1170
 const PANEL_STORAGE_KEY = 'life_circle_panel_snap'
 
 const categories = FACILITY_CATEGORIES
-const legendCategories = FACILITY_LEGEND
 const labelToCategory = LABEL_TO_CATEGORY
 
 const {
@@ -274,14 +265,25 @@ interface FacilityItem {
 
 const route = useRoute()
 
-const queryLng = ref(DEFAULT_MAP_CENTER.lng)
-const queryLat = ref(DEFAULT_MAP_CENTER.lat)
-const [initGcjLng, initGcjLat] = wgs84ToGcj02(DEFAULT_MAP_CENTER.lng, DEFAULT_MAP_CENTER.lat)
-const mapCenter = ref<[number, number]>([initGcjLat, initGcjLng])
+const {
+  queryLng,
+  queryLat,
+  mapCenter,
+  locationTitle,
+  locationSubtitle,
+  isMapDragging,
+  isLocating,
+  setQueryPoint: applyQueryPoint,
+  relocate: relocateBase,
+  goDefaultCenter: goDefaultCenterBase,
+  onMapReady: onMapReadyBase,
+  onMapMoveStart,
+  onMapMoveEnd: onMapMoveEndBase,
+} = useMapQueryPoint({
+  initialTitle: '15分钟生活圈',
+  initialSubtitle: '步行圈范围 · 拖动地图改中心',
+})
 
-const locationTitle = ref('15分钟生活圈')
-const locationSubtitle = ref('步行圈范围 · 拖动地图改中心')
-const isMapDragging = ref(false)
 const activeTab = ref('all')
 const markers = ref<MapMarkerItem[]>([])
 const rangeCircles = ref<
@@ -294,16 +296,28 @@ const activeFacilityId = ref<number | null>(null)
 
 const showPopup = ref(false)
 const selectedFacility = ref<FacilityItem | null>(null)
-const showEmptyState = ref(true)
 
 const walkMinutes = computed(() => Math.max(1, Math.round(walkRadius.value / 80)))
+const rangeKmText = computed(() => (walkRadius.value / 1000).toFixed(1))
+const rangeBadgeText = computed(() => `${rangeKmText.value}km`)
 
-const isLocating = computed(() => locationTitle.value === '正在定位…')
+const emptyCategoryHint = computed(() => {
+  if (activeTab.value === 'all') return '设施'
+  const cat = categories.find((c) => c.name === activeTab.value)
+  return cat?.label || '设施'
+})
 
 const facilityStatsLabel = computed(() => {
   const n = facilities.value.length
   return n > 0 ? `${n} 处` : ''
 })
+
+/** 当前结果里某分类数量（用于 chips 角标；仅在全部数据时有意义，分类筛选后只显示该类） */
+const categoryCount = (catName: string) => {
+  if (activeTab.value !== 'all' && activeTab.value !== catName) return 0
+  if (activeTab.value === catName) return facilities.value.length
+  return facilities.value.filter((f) => labelToCategory[f.categoryLabel] === catName).length
+}
 
 const sortedFacilities = computed(() =>
   [...facilities.value].sort((a, b) => a.distance - b.distance)
@@ -328,42 +342,17 @@ const formatDistance = (m: number) => {
 const distancePercent = (m: number) =>
   Math.min(100, Math.round((m / walkRadius.value) * 100))
 
-let mapReady = false
-let pendingSync = false
-let suppressMoveEnd = false
-let moveDebounce: ReturnType<typeof setTimeout> | null = null
-
-const syncMapCenter = () => {
-  const [gcjLng, gcjLat] = wgs84ToGcj02(queryLng.value, queryLat.value)
-  mapCenter.value = [gcjLat, gcjLng]
-}
-
 const setQueryPoint = (
   lng: number,
   lat: number,
   title?: string,
   subtitle?: string,
   syncMap = true,
-  keepHighlight = false
+  keepHighlight = false,
+  picked = true
 ) => {
-  queryLng.value = lng
-  queryLat.value = lat
-  if (title) locationTitle.value = title
-  if (subtitle) locationSubtitle.value = subtitle
+  applyQueryPoint(lng, lat, { title, subtitle, syncMap, picked })
   if (!keepHighlight) activeFacilityId.value = null
-
-  if (syncMap) {
-    const apply = () => {
-      suppressMoveEnd = true
-      syncMapCenter()
-      setTimeout(() => {
-        suppressMoveEnd = false
-      }, 450)
-    }
-    if (mapReady) nextTick(apply)
-    else pendingSync = true
-  }
-
   fetchFacilities()
 }
 
@@ -380,8 +369,12 @@ const filterByLabel = (label: string) => {
 
 onMounted(() => {
   const qCat = String(route.query.category ?? '')
-  if (qCat && categories.some((c) => c.name === qCat)) {
-    activeTab.value = qCat
+  const resolvedCat =
+    categories.some((c) => c.name === qCat)
+      ? qCat
+      : LABEL_TO_CATEGORY[qCat] || ''
+  if (resolvedCat && categories.some((c) => c.name === resolvedCat)) {
+    activeTab.value = resolvedCat
   }
 
   const qLng = parseFloat(String(route.query.lng ?? ''))
@@ -394,74 +387,53 @@ onMounted(() => {
   relocate()
 })
 
-onBeforeUnmount(() => {
-  if (moveDebounce) clearTimeout(moveDebounce)
-})
-
 const radiusSubtitle = () =>
   `步行圈半径约 ${(walkRadius.value / 1000).toFixed(1)} 公里`
 
 const onMapReady = () => {
-  mapReady = true
-  refreshMapSize()
-  if (pendingSync) {
-    pendingSync = false
-    suppressMoveEnd = true
-    syncMapCenter()
-    setTimeout(() => {
-      suppressMoveEnd = false
-    }, 450)
-  }
-}
-
-const onMapMoveStart = () => {
-  isMapDragging.value = true
+  onMapReadyBase(() => {
+    refreshMapSize()
+  })
 }
 
 const onMapMoveEnd = (center: { lat: number; lng: number }) => {
-  isMapDragging.value = false
-  if (suppressMoveEnd) return
-  if (moveDebounce) clearTimeout(moveDebounce)
-  moveDebounce = setTimeout(() => {
-    const [wgsLng, wgsLat] = gcj02ToWgs84(center.lng, center.lat)
+  onMapMoveEndBase(center, (wgsLng, wgsLat) => {
     setQueryPoint(wgsLng, wgsLat, '地图选点', radiusSubtitle(), false)
-  }, 350)
+  })
 }
 
 const relocate = () => {
-  locationTitle.value = '正在定位…'
-  if (!navigator.geolocation) {
-    showToast('浏览器不支持定位，请拖动地图选点')
-    setQueryPoint(
-      queryLng.value,
-      queryLat.value,
-      '地图选点',
-      radiusSubtitle(),
-      true
-    )
-    return
-  }
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      setQueryPoint(
-        pos.coords.longitude,
-        pos.coords.latitude,
-        '当前位置',
-        `基于 GPS · ${radiusSubtitle()}`
-      )
+  relocateBase(
+    {
+      gpsSubtitle: `基于 GPS · ${radiusSubtitle()}`,
+      fallbackSubtitle: radiusSubtitle(),
     },
-    () => {
-      showToast('定位失败，请拖动地图选择位置')
+    (lng, lat, options: SetQueryPointOptions) => {
       setQueryPoint(
-        queryLng.value,
-        queryLat.value,
-        '地图选点',
-        radiusSubtitle(),
-        true
+        lng,
+        lat,
+        options.title,
+        options.subtitle,
+        options.syncMap !== false,
+        false,
+        options.picked !== false
       )
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    }
   )
+}
+
+const goDefaultCenter = () => {
+  goDefaultCenterBase(radiusSubtitle(), (lng, lat, options: SetQueryPointOptions) => {
+    setQueryPoint(
+      lng,
+      lat,
+      options.title,
+      options.subtitle,
+      options.syncMap !== false,
+      false,
+      options.picked !== false
+    )
+  })
 }
 
 const buildMarkers = (
@@ -503,7 +475,6 @@ watch(activeFacilityId, () => {
 
 const fetchFacilities = async () => {
   loading.value = true
-  showEmptyState.value = true
   try {
     const res = (await getAroundFacilities({
       lng: queryLng.value,
@@ -591,50 +562,20 @@ const onMarkerClick = (marker: MapMarkerItem) => {
   }
 }
 
-// 探索路线处理
-const handleExplore = (_route: any[]) => {
-  showToast({
-    message: '🎲 探索路线已生成，正在规划你的 City Walk！',
-    position: 'bottom',
-    duration: 2000,
-  })
-  // 可以在这里添加地图路线绘制逻辑
-}
-
-// 循环切换分类
 const cycleCategory = () => {
   const categoryCycle = ['all', 'park', 'supermarket', 'school', 'hospital']
   const currentIndex = categoryCycle.indexOf(activeTab.value)
   const nextIndex = (currentIndex + 1) % categoryCycle.length
   selectCategory(categoryCycle[nextIndex])
   showToast({
-    message: `已切换到${getCategoryLabel(categoryCycle[nextIndex])}搜索`,
-    position: 'bottom',
-    duration: 1500,
-  })
-}
-
-// 处理热门搜索
-const handleHotSearch = (keyword: string) => {
-  showToast({
-    message: `正在搜索「${keyword}」...`,
-    position: 'bottom',
-    duration: 1500,
-  })
-}
-
-// 处理分类变更
-const handleCategoryChange = (category: string) => {
-  selectCategory(category)
-  showToast({
-    message: `正在搜索附近${getCategoryLabel(category)}...`,
+    message: `已切换到${getCategoryLabel(categoryCycle[nextIndex])}`,
     position: 'bottom',
     duration: 1500,
   })
 }
 
 const getCategoryLabel = (key: string): string => {
-  if (key === 'all') return '全部设施'
+  if (key === 'all') return '相关设施'
   const cat = categories.find((c) => c.name === key)
   return cat?.label || '设施'
 }
@@ -731,53 +672,11 @@ const getCategoryLabel = (key: string): string => {
   border-radius: 20px;
 }
 
-.map-legend {
-  position: absolute;
-  left: 12px;
-  bottom: 10px;
-  z-index: 455;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 8px;
-  max-width: calc(100% - 24px);
-  padding: 7px 11px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  font-size: 10px;
-  color: #646566;
-  box-shadow: 0 2px 14px rgba(15, 40, 90, 0.1);
-}
-
-.legend-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.legend-item .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.legend-item .dot.center {
-  background: #1989fa;
-  border: 2px solid #fff;
-  box-shadow: 0 0 0 1px #1989fa;
-}
-
-.legend-item .dot {
-  border: 1px solid rgba(255, 255, 255, 0.8);
-}
-
 .category-float {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 46px;
+  bottom: 12px;
   z-index: 458;
   padding: 0 10px;
   pointer-events: none;
@@ -817,6 +716,17 @@ const getCategoryLabel = (key: string): string => {
   box-shadow: 0 2px 12px rgba(25, 137, 250, 0.4);
 }
 
+.chip-count {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.85;
+  margin-left: 1px;
+}
+
+.cat-chip.active .chip-dot {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
 .cat-chip.active .chip-dot {
   border-color: #fff;
 }
@@ -844,51 +754,6 @@ const getCategoryLabel = (key: string): string => {
 
 .result-panel.dragging {
   transition: none;
-}
-
-.panel-drag {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 10px 0 8px;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-}
-
-.drag-bar {
-  width: 40px;
-  height: 4px;
-  background: #dcdee0;
-  border-radius: 2px;
-}
-
-.snap-dots {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.snap-dot {
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: #ebedf0;
-  cursor: pointer;
-}
-
-.snap-dot.active {
-  background: #1989fa;
-  transform: scale(1.25);
-}
-
-.drag-hint-text {
-  font-size: 10px;
-  color: #c8c9cc;
-  margin-top: 4px;
 }
 
 .panel-body {
@@ -920,14 +785,14 @@ const getCategoryLabel = (key: string): string => {
 }
 
 .stat-cards {
-  display: flex;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .stat-card {
-  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -947,6 +812,10 @@ const getCategoryLabel = (key: string): string => {
   flex-shrink: 0;
 }
 
+.stat-text {
+  min-width: 0;
+}
+
 .stat-value {
   display: block;
   font-size: 18px;
@@ -959,19 +828,45 @@ const getCategoryLabel = (key: string): string => {
   color: #1989fa;
 }
 
+.stat-card.empty .stat-value {
+  color: #969799;
+  font-size: 16px;
+}
+
 .stat-unit {
   font-size: 11px;
   color: #969799;
 }
 
+.panel-range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.panel-range-tip {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  color: #8a93a3;
+  line-height: 1.4;
+}
+
 .refresh-btn {
-  width: 44px;
-  border: none;
-  border-radius: 12px;
-  background: #f7f8fa;
-  color: #1989fa;
-  font-size: 18px;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: #ecf5ff;
+  color: #1989fa;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .refresh-btn:disabled {
@@ -986,6 +881,56 @@ const getCategoryLabel = (key: string): string => {
   to {
     transform: rotate(360deg);
   }
+}
+
+.panel-empty {
+  margin-top: 4px;
+  padding: 28px 16px 20px;
+  text-align: center;
+  background: #f7f9fc;
+  border-radius: 14px;
+}
+
+.panel-empty-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #323233;
+}
+
+.panel-empty-desc {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #969799;
+  line-height: 1.5;
+}
+
+.panel-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.empty-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.empty-btn.ghost {
+  border: 1px solid #c8c9cc;
+  background: #fff;
+  color: #646566;
+}
+
+.empty-btn.solid {
+  border: none;
+  background: linear-gradient(135deg, #4dabf7, #1989fa);
+  color: #fff;
 }
 
 .type-tags {

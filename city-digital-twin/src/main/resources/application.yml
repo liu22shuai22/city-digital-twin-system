@@ -63,12 +63,13 @@ app:
     # 或启动时：--app.ai.api-key=你的key
     api-key: ${SILICONFLOW_API_KEY:}
     base-url: https://api.siliconflow.cn/v1
-    # 须在硅基流动「模型广场」中存在；V4-Flash 为思考链模型
+    # 须在硅基流动「模型广场」中存在；V4-Flash / V4-Pro 支持深度思考
     model: deepseek-ai/DeepSeek-V4-Flash
     fallback-model: deepseek-ai/DeepSeek-V4-Pro
-    max-tokens: 1024
+    # 思考 token 计入上限：过小会导致只思考不回答，建议 ≥4096
+    max-tokens: 4096
     temperature: 0.6
-    timeout-seconds: 90
+    timeout-seconds: 120
     max-history-messages: 20
     rate-limit-per-minute: 10
     guest-rate-limit-per-minute: 5
@@ -76,6 +77,9 @@ app:
     max-tool-rounds: 5
     rate-limit-cooldown-seconds: 60
     stream-enabled: true
+    # DeepSeek 深度思考（前端展示「思考过程」）；关掉可更快更省
+    thinking-enabled: true
+    reasoning-effort: high
   street-analysis:
     enabled: true
     base-url: http://127.0.0.1:8090

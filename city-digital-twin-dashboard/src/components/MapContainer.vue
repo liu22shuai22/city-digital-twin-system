@@ -69,38 +69,38 @@
       </div>
       
       <div class="info-content" v-else-if="selectedFeature.type === 'photo'">
-        <div v-if="selectedFeature.properties.imageUrl" class="photo-preview">
-          <img :src="selectedFeature.properties.imageUrl" alt="街拍照片" />
+        <div v-if="selectedPhotoImageUrl" class="photo-preview">
+          <img :src="selectedPhotoImageUrl" alt="街拍照片" />
         </div>
-        <p><span>舒适度:</span> <span class="highlight">{{ selectedFeature.properties.comfortScore }}</span> 分</p>
-        <p><span>绿视率:</span> {{ (selectedFeature.properties.greenRatio * 100).toFixed(1) }}%</p>
-        <p><span>开敞度:</span> {{ (selectedFeature.properties.openness * 100).toFixed(1) }}%</p>
-        <p><span>围合度:</span> {{ (selectedFeature.properties.enclosure * 100).toFixed(1) }}%</p>
-        <p class="evaluation"><span>评价:</span> {{ selectedFeature.properties.evaluation }}</p>
+        <p><span>舒适度:</span> <span class="highlight">{{ selectedPhotoComfortScore }}</span> 分</p>
+        <p><span>绿视率:</span> {{ formatRatioPercent(selectedFeature.properties.greenRatio) }}</p>
+        <p><span>开敞度:</span> {{ formatRatioPercent(selectedFeature.properties.openness) }}</p>
+        <p><span>围合度:</span> {{ formatRatioPercent(selectedFeature.properties.enclosure) }}</p>
+        <p class="evaluation"><span>评价:</span> {{ selectedPhotoEvaluation }}</p>
       </div>
       
       <div class="info-content" v-else-if="selectedFeature.type === 'hotspot'">
-        <p><span>区域:</span> {{ selectedFeature.properties.communityName }}</p>
+        <p><span>区域:</span> {{ selectedHotspotCommunity }}</p>
         <p><span>等级:</span> 
-          <span :class="`severity ${selectedFeature.properties.severity}`">
-            {{ selectedFeature.properties.severity === 'critical' ? '急需治理' : '待治理' }}
+          <span :class="`severity ${selectedHotspotSeverity}`">
+            {{ selectedHotspotSeverity === 'critical' ? '急需治理' : '待治理' }}
           </span>
         </p>
-        <p><span>照片数:</span> {{ selectedFeature.properties.photoCount }} 张</p>
-        <p><span>平均舒适度:</span> <span class="highlight">{{ selectedFeature.properties.avgComfortScore.toFixed(1) }}</span> 分</p>
+        <p><span>照片数:</span> {{ selectedHotspotPhotoCount }} 张</p>
+        <p><span>平均舒适度:</span> <span class="highlight">{{ selectedHotspotAvgComfort }}</span> 分</p>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { Aim, Close, Rank, View, TrendCharts } from '@element-plus/icons-vue'
 import MapLoading from './MapLoading.vue'
-import { getBuildings, getRoads, getVitalityMap, getStreetPhotosNearby, getHotspotAlerts } from '@/api/admin'
+import { getStreetPhotosNearby, getHotspotAlerts } from '@/api/admin'
 import { DEMO_CENTER } from '@/constants/demoLocation'
 import type { MapBounds, StreetPhotoItem } from '@/api/types'
-import { enrichRoadsWithVitality, rectangleToBounds } from '@/utils/mapData'
+import { rectangleToBounds } from '@/utils/mapData'
 
 export interface SimulationModeState {
   toolId: string
@@ -143,6 +143,54 @@ let lastBoundsKey = ''
 const simulationMode = ref<SimulationModeState | null>(null)
 const selectedFeature = ref<{ type: string; properties: Record<string, unknown> } | null>(null)
 const infoWindowPos = ref({ x: 0, y: 0 })
+
+const propString = (value: unknown, fallback = '—'): string =>
+  typeof value === 'string' ? value : value != null ? String(value) : fallback
+
+const propNumber = (value: unknown, fallback = 0): number => {
+  if (typeof value === 'number' && !Number.isNaN(value)) return value
+  const parsed = parseFloat(String(value))
+  return Number.isNaN(parsed) ? fallback : parsed
+}
+
+const formatRatioPercent = (value: unknown): string => `${(propNumber(value) * 100).toFixed(1)}%`
+
+const selectedPhotoImageUrl = computed(() => {
+  if (selectedFeature.value?.type !== 'photo') return ''
+  const url = selectedFeature.value.properties.imageUrl
+  return typeof url === 'string' ? url : ''
+})
+
+const selectedPhotoComfortScore = computed(() => {
+  if (selectedFeature.value?.type !== 'photo') return '—'
+  return propNumber(selectedFeature.value.properties.comfortScore).toFixed(1)
+})
+
+const selectedPhotoEvaluation = computed(() => {
+  if (selectedFeature.value?.type !== 'photo') return '—'
+  return propString(selectedFeature.value.properties.evaluation)
+})
+
+const selectedHotspotCommunity = computed(() => {
+  if (selectedFeature.value?.type !== 'hotspot') return '—'
+  return propString(selectedFeature.value.properties.communityName)
+})
+
+const selectedHotspotSeverity = computed(() => {
+  if (selectedFeature.value?.type !== 'hotspot') return 'warning'
+  const severity = selectedFeature.value.properties.severity
+  return severity === 'critical' ? 'critical' : 'warning'
+})
+
+const selectedHotspotPhotoCount = computed(() => {
+  if (selectedFeature.value?.type !== 'hotspot') return 0
+  return Math.round(propNumber(selectedFeature.value.properties.photoCount))
+})
+
+const selectedHotspotAvgComfort = computed(() => {
+  if (selectedFeature.value?.type !== 'hotspot') return '—'
+  return propNumber(selectedFeature.value.properties.avgComfortScore).toFixed(1)
+})
 
 async function getCesium() {
   if (!CesiumMod) {
@@ -370,8 +418,9 @@ const onStreetPhotosToggle = () => {
     lastBoundsKey = ''
     fetchDataInView()
   } else if (streetPhotoEntities && viewer) {
-    streetPhotoEntities.values.forEach(entity => {
-      viewer.entities.remove(entity)
+    const currentViewer = viewer
+    streetPhotoEntities.values.forEach((entity) => {
+      currentViewer.entities.remove(entity)
     })
     streetPhotoEntities.removeAll()
   }
@@ -398,38 +447,6 @@ const onRoadsToggle = () => {
   }
 }
 
-const styleBuildings = (ds: import('cesium').GeoJsonDataSource) => {
-  if (!CesiumMod) return
-  const entities = ds.entities.values
-  const max = Math.min(entities.length, 200)
-  for (let i = 0; i < max; i++) {
-    const entity = entities[i]
-    if (!entity.polygon) continue
-    const height = Math.min((entity.properties?.height?.getValue() as number) || 20, 120)
-    entity.polygon.extrudedHeight = new CesiumMod.ConstantProperty(height)
-    entity.polygon.material = new CesiumMod.ColorMaterialProperty(
-      CesiumMod.Color.fromCssColorString('rgba(0, 153, 255, 0.45)')
-    )
-    entity.polygon.outline = new CesiumMod.ConstantProperty(false)
-  }
-}
-
-const styleRoads = (ds: import('cesium').GeoJsonDataSource) => {
-  if (!CesiumMod) return
-  const entities = ds.entities.values
-  const max = Math.min(entities.length, 800)
-  for (let i = 0; i < max; i++) {
-    const entity = entities[i]
-    if (!entity.polyline) continue
-    const vitality = (entity.properties?.vitality?.getValue() as number) ?? 0
-    let color = CesiumMod.Color.fromCssColorString('#4caf50')
-    if (vitality <= 30) color = CesiumMod.Color.fromCssColorString('#78909c')
-    else if (vitality <= 60) color = CesiumMod.Color.fromCssColorString('#ffeb3b')
-    entity.polyline.material = new CesiumMod.ColorMaterialProperty(color)
-    entity.polyline.width = new CesiumMod.ConstantProperty(3)
-  }
-}
-
 const styleHotspots = (ds: import('cesium').GeoJsonDataSource) => {
   if (!CesiumMod) return
   const entities = ds.entities.values
@@ -444,9 +461,11 @@ const styleHotspots = (ds: import('cesium').GeoJsonDataSource) => {
     
     entity.polygon.material = new CesiumMod.ColorMaterialProperty(color)
     entity.polygon.outline = new CesiumMod.ConstantProperty(true)
-    entity.polygon.outlineColor = severity === 'critical'
-      ? CesiumMod.Color.fromCssColorString('#ff5252')
-      : CesiumMod.Color.fromCssColorString('#ffc107')
+    entity.polygon.outlineColor = new CesiumMod.ConstantProperty(
+      severity === 'critical'
+        ? CesiumMod.Color.fromCssColorString('#ff5252')
+        : CesiumMod.Color.fromCssColorString('#ffc107')
+    )
     entity.polygon.outlineWidth = new CesiumMod.ConstantProperty(2)
   }
 }
@@ -500,17 +519,15 @@ const updateStreetPhotos = (photos: StreetPhotoItem[]) => {
 }
 
 const getComfortColor = (score: number): import('cesium').Color => {
-  if (!CesiumMod) return CesiumMod.Color.YELLOW
-  
+  const Cesium = CesiumMod!
   if (score >= 70) {
-    return CesiumMod.Color.fromCssColorString('#4caf50')
+    return Cesium.Color.fromCssColorString('#4caf50')
   } else if (score >= 50) {
-    return CesiumMod.Color.fromCssColorString('#ffeb3b')
+    return Cesium.Color.fromCssColorString('#ffeb3b')
   } else if (score >= 30) {
-    return CesiumMod.Color.fromCssColorString('#ff9800')
-  } else {
-    return CesiumMod.Color.fromCssColorString('#f44336')
+    return Cesium.Color.fromCssColorString('#ff9800')
   }
+  return Cesium.Color.fromCssColorString('#f44336')
 }
 
 const flyToDemo = (animate = true) => {

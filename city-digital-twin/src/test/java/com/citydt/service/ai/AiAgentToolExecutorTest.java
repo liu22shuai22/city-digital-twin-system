@@ -138,10 +138,24 @@ class AiAgentToolExecutorTest {
         s.setDisagreeCount(1);
         when(publicService.getPublishedScenarios(isNull())).thenReturn(List.of(s));
 
-        String text = tools.listScenarios();
+        String text = tools.listScenarios("mem-list");
         assertTrue(text.contains("id=42"));
         assertTrue(text.contains("样板街改造"));
         assertTrue(text.contains("propose_vote"));
+    }
+
+    @Test
+    void listScenariosPassesSessionUserId() {
+        PublicScenarioDto s = new PublicScenarioDto();
+        s.setId(7L);
+        s.setName("已投方案");
+        s.setHasVoted(true);
+        sessionStore.begin("mem-u", null, 99L);
+        when(publicService.getPublishedScenarios(99L)).thenReturn(List.of(s));
+
+        String text = tools.listScenarios("mem-u");
+        assertTrue(text.contains("id=7"));
+        assertTrue(text.contains("你已投过"));
     }
 
     @Test

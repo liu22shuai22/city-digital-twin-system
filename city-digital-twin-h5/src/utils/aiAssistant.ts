@@ -1,4 +1,4 @@
-/** 城市孪生 AI 助手：本地规则兜底 + /api/public/ai/chat 大模型 */
+/** 城市孪生 AI 助手：欢迎语、快捷问题 + /api/public/ai/chat 大模型 */
 
 import type { AxiosError } from 'axios'
 
@@ -10,9 +10,8 @@ export interface ChatMessage {
   time: number
   isRouteTip?: boolean
   isWelcome?: boolean
-  isFallback?: boolean
   isStopped?: boolean
-  chainSteps?: { step: number; action: string; result: string; status: string }[]
+  chainSteps?: { step: number; title: string; description: string; status: string }[]
 }
 
 export interface PageShortcut {
@@ -35,44 +34,6 @@ const GREETINGS: Record<string, string> = {
   '/feedback': '在地图上标记位置，提交建议 / 点赞 / 投诉，支持拍照与地址解析。',
   '/profile': '查看投票与反馈，在「个人设置」中修改昵称、手机号与密码。',
 }
-
-const FAQ: Array<{ keys: string[]; answer: string }> = [
-  {
-    keys: ['活力', '活力分', '分数'],
-    answer:
-      '「活力分」综合 500 米内街景采样：\n· 绿视率约占 30%\n· 街景活力约占 70%\n拖动地图对准位置即可重新分析；无数据时会提示距最近采样点距离。',
-  },
-  {
-    keys: ['绿视', '绿荫', '绿化'],
-    answer: '绿视率来自街景绿植占比，反映遮阳与步行舒适度，结果卡片会显示百分比与描述。',
-  },
-  {
-    keys: ['生活圈', '步行', '15分钟', '十五分钟'],
-    answer:
-      '生活圈以查询中心为圆心，半径约 1.17 公里（约 15 分钟步行）。\n· 可筛选医院、学校、公园等\n· 点击设施查看详情\n· 支持设为新的查询中心',
-  },
-  {
-    keys: ['提建议', '反馈', '投诉', '点赞'],
-    answer:
-      '提建议流程：\n· 选择分类\n· 地图标记位置（逆地理地址）\n· 填写说明并可上传照片\n提交后在「我的」-「我的反馈」查看进度。',
-  },
-  {
-    keys: ['投票', '方案', '改造'],
-    answer: '在「我的」-「参与投票」查看开放方案，进入详情后可赞同或反对并留言。',
-  },
-  {
-    keys: ['演示', '数据', '没有数据', '暂无'],
-    answer: '拖动地图对准位置即可分析；若 500 米内无街景采样，会提示距最近数据距离，可点「前往最近有数据的区域」。',
-  },
-  {
-    keys: ['定位', 'gps', '位置'],
-    answer: '点击顶栏定位钮获取 GPS；定位失败时请拖动地图十字准心选点，松手后自动分析。',
-  },
-  {
-    keys: ['500', '范围', '米'],
-    answer: '「附近」为 500 米分析圈；「生活圈」为更大步行圈，两页可共享同一查询中心。',
-  },
-]
 
 /** 是否为无底部 Tabbar 的详情页 */
 export function isDetailRoute(path: string) {
@@ -109,33 +70,6 @@ export function greetingTitle(path: string) {
   return '欢迎使用城市孪生'
 }
 
-export function replyForMessage(text: string, routePath: string) {
-  const q = text.trim().toLowerCase()
-  if (!q) return '请输入你想了解的问题～'
-
-  if (/你好|您好|嗨|hello|hi/.test(q)) {
-    return greetingForRoute(routePath)
-  }
-
-  if (/谢谢|感谢/.test(q)) {
-    return '不客气，有需要随时问我。也可以点下方常见问题快速了解。'
-  }
-
-  for (const item of FAQ) {
-    if (item.keys.some((k) => text.includes(k))) {
-      return item.answer
-    }
-  }
-
-  return (
-    '暂未匹配到相关问题，可以试试：\n' +
-    '· 活力分怎么算的？\n' +
-    '· 生活圈范围多大？\n' +
-    '· 怎么提建议？\n' +
-    '· 如何参与投票？'
-  )
-}
-
 export function extractApiErrorMessage(error: unknown): string {
   const err = error as AxiosError<{ message?: string }> & { message?: string }
   const data = err.response?.data
@@ -143,32 +77,6 @@ export function extractApiErrorMessage(error: unknown): string {
     return String(data.message).trim()
   }
   return (err.message || '').trim()
-}
-
-/** AI 未配置 / 已关闭 / 流式已失败时，不再重复请求非流式接口 */
-export function shouldSkipAiApiFallback(error: unknown): boolean {
-  const err = error as AxiosError<{ message?: string }>
-  const status = err.response?.status
-  const msg = extractApiErrorMessage(error)
-
-  if (status === 503) return true
-  if (status === 401 || status === 429) return true
-  if (msg.includes('SILICONFLOW') || msg.includes('未配置') || msg.includes('已关闭')) return true
-  if (msg.includes('模型服务异常') || msg.includes('调用 AI 失败')) return true
-  if (msg.includes('模型返回内容为空') || msg.includes('流式输出失败')) return true
-  if (msg.includes('对话条数') || msg.includes('用户消息')) return true
-  return false
-}
-
-export function isAiNotConfiguredError(error: unknown): boolean {
-  const status = (error as AxiosError)?.response?.status
-  const msg = extractApiErrorMessage(error)
-  return (
-    status === 503 ||
-    msg.includes('未配置') ||
-    msg.includes('SILICONFLOW') ||
-    msg.includes('已关闭')
-  )
 }
 
 /** 将 API 错误转为用户可读提示 */
@@ -179,6 +87,9 @@ export function formatAiError(error: unknown): string {
 
   if (status === 401) return '登录已过期，请重新登录'
   if (status === 429) return msg || '请求过于频繁，请稍后再试'
+  if (msg.includes('timeout') || msg.includes('超时') || msg.includes('ECONNABORTED')) {
+    return '查询耗时较长，请稍后重试或换个更简短的问题'
+  }
   if (msg.includes('对话条数') || msg.includes('用户消息')) {
     return '对话无效，请清空后重试'
   }
@@ -210,7 +121,6 @@ export function buildChatPayload(
     content: string
     isWelcome?: boolean
     isRouteTip?: boolean
-    isFallback?: boolean
   }>
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   return items
@@ -225,11 +135,20 @@ export function buildChatPayload(
 }
 
 export const QUICK_QUESTIONS = [
-  '活力分怎么算的？',
-  '生活圈范围多大？',
-  '怎么提建议？',
-  '如何参与投票？',
-  '没有数据怎么办？',
+  '帮我投诉路边坑洼，拟一份反馈',
+  '有哪些方案可以投票？我想投赞成',
+  '帮我打开生活圈看看附近医院',
+  '这里活力分怎么样？',
+  '我想拍一张街景分析一下',
 ]
 
 export const CHAT_STORAGE_KEY = 'ai_chat_v1'
+
+/** 是否依赖地图选点（活力 / 设施 / 生活圈 / 反馈位置等） */
+export function needsMapPoint(text: string) {
+  const t = text.trim()
+  if (!t) return false
+  return /活力|绿视|附近|设施|生活圈|步行圈|公园|医院|学校|超市|投诉|提建议|反馈|这里|这儿|当前位置|查一下|选点/.test(
+    t
+  )
+}

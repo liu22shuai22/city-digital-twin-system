@@ -5,7 +5,7 @@
         v-show="!panelOpen"
         type="button"
         class="assistant-entry"
-        :class="{ compact: entryCompact }"
+        :class="{ compact: entryCompact, generating: isGenerating }"
         aria-label="打开城市孪生助手"
         @click="openPanel"
       >
@@ -29,9 +29,7 @@
                 <span class="brand-icon"><van-icon name="guide-o" /></span>
                 <div>
                   <h3 class="brand-title">孪生助手</h3>
-                  <p class="brand-desc">
-                    {{ aiOnline ? '智能问答' : '离线规则' }}
-                  </p>
+                  <p class="brand-desc">能帮你办事</p>
                 </div>
               </div>
               <div class="head-actions">
@@ -87,18 +85,36 @@
                     </span>
                     <span v-if="msg.isRouteTip" class="tip-tag">页面提示</span>
                     <span v-else-if="msg.isStopped" class="tip-tag stopped">已停止</span>
-                    <span v-else-if="msg.isFallback" class="tip-tag offline">离线</span>
                   </div>
                   
-                  <!-- 思考链区域 -->
+                  <!-- 深度思考：类似 DeepSeek「已思考（用时 N 秒）」可折叠 -->
                   <div v-if="msg.reasoning" class="reasoning-section">
-                    <div class="reasoning-header">
-                      <van-icon name="search" size="14" />
-                      <span class="reasoning-label">思考过程</span>
-
-                    </div>
-                    <div class="reasoning-content">
-                      <template v-for="(block, bi) in parseBlocks(msg.reasoning)" :key="bi">
+                    <button
+                      type="button"
+                      class="reasoning-toggle"
+                      @click="toggleReasoning(msg.id)"
+                    >
+                      <van-icon name="bulb-o" size="14" class="reasoning-icon" />
+                      <span class="reasoning-label">
+                        {{
+                          streaming && msg.id === streamMsgIdActive && !msg.content.trim()
+                            ? '思考中…'
+                            : msg.reasoningTime != null
+                              ? `已思考（用时 ${msg.reasoningTime} 秒）`
+                              : '已思考'
+                        }}
+                      </span>
+                      <van-icon
+                        :name="isReasoningExpanded(msg) ? 'arrow-up' : 'arrow-down'"
+                        size="12"
+                        class="reasoning-chevron"
+                      />
+                    </button>
+                    <div v-show="isReasoningExpanded(msg)" class="reasoning-content">
+                      <template
+                        v-for="(block, bi) in msg.reasoningBlocks"
+                        :key="`${msg.id}-r-${bi}`"
+                      >
                         <p v-if="block.type === 'p'" class="reasoning-p">{{ block.text }}</p>
                         <ul v-else class="reasoning-ul">
                           <li>{{ block.text }}</li>
@@ -107,11 +123,14 @@
                     </div>
                   </div>
                   
-                  <!-- Agent 思考链步骤 -->
-                  <div v-if="msg.chainSteps && msg.chainSteps.length > 0" class="agent-chain-section">
+                  <!-- Agent 执行步骤 -->
+                  <div
+                    v-if="msg.chainSteps && msg.chainSteps.length > 0"
+                    class="agent-chain-section"
+                  >
                     <div class="chain-header">
                       <van-icon name="apps-o" size="14" />
-                      <span class="chain-label">Agent 思考链</span>
+                      <span class="chain-label">正在办事</span>
                     </div>
                     <div class="chain-steps">
                       <div 
@@ -135,12 +154,57 @@
                   </div>
                   
                   <div class="reply-body">
-                    <template v-for="(block, bi) in parseBlocks(msg.content)" :key="bi">
+                    <p v-if="!msg.content.trim() && streaming && msg.id === streamMsgIdActive" class="reply-p reply-placeholder">
+                      正在查询实时数据并生成回复…
+                    </p>
+                    <template
+                      v-for="(block, bi) in msg.contentBlocks"
+                      :key="`${msg.id}-c-${bi}`"
+                    >
                       <p v-if="block.type === 'p'" class="reply-p">{{ block.text }}</p>
                       <ul v-else class="reply-ul">
                         <li>{{ block.text }}</li>
                       </ul>
                     </template>
+                  </div>
+
+                  <!-- 写操作确认卡：点确认才真正提交/投票/去拍照 -->
+                  <div v-if="msg.confirmCard" class="confirm-card" :class="msg.confirmCard.status">
+                    <div class="confirm-head">
+                      <van-icon name="shield-o" size="16" />
+                      <span>{{ msg.confirmCard.title }}</span>
+                    </div>
+                    <p class="confirm-summary">{{ msg.confirmCard.summary }}</p>
+                    <p v-if="msg.confirmCard.resultText" class="confirm-result">
+                      {{ msg.confirmCard.resultText }}
+                    </p>
+                    <div v-if="msg.confirmCard.status === 'pending'" class="confirm-actions">
+                      <button
+                        type="button"
+                        class="confirm-btn ghost"
+                        :disabled="confirmBusyId === msg.id"
+                        @click="cancelConfirm(msg.id)"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        class="confirm-btn primary"
+                        :disabled="confirmBusyId === msg.id"
+                        @click="acceptConfirm(msg.id)"
+                      >
+                        {{ confirmBusyId === msg.id ? '处理中…' : confirmPrimaryLabel(msg.confirmCard) }}
+                      </button>
+                    </div>
+                    <div v-else class="confirm-status-tag">
+                      {{
+                        msg.confirmCard.status === 'done'
+                          ? '已完成'
+                          : msg.confirmCard.status === 'cancelled'
+                            ? '已取消'
+                            : '未成功'
+                      }}
+                    </div>
                   </div>
                 </article>
                 <div v-else class="user-pill">{{ msg.content }}</div>
@@ -149,7 +213,7 @@
 
             <article v-if="typing && !streaming" class="reply-card typing-card">
               <div class="typing-dots"><span /><span /><span /></div>
-              <span class="typing-label">{{ aiOnline ? '正在思考…' : '正在整理…' }}</span>
+              <span class="typing-label">正在思考…</span>
             </article>
           </div>
 
@@ -176,7 +240,7 @@
                 autosize
                 type="textarea"
                 maxlength="300"
-                placeholder="问我附近、生活圈、提建议…"
+                placeholder="问我办事：查活力、提建议、投票、街拍…"
                 class="composer-field"
                 @focus="inputFocused = true"
                 @blur="inputFocused = false"
@@ -214,7 +278,6 @@
 import { ref, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast } from 'vant'
-import { chatAi } from '@/api'
 import { chatAiStream, type AiChainStep } from '@/api/aiStream'
 import {
   greetingForRoute,
@@ -227,42 +290,90 @@ import {
   QUICK_QUESTIONS,
   PAGE_SHORTCUTS,
   CHAT_STORAGE_KEY,
+  needsMapPoint,
 } from '@/utils/aiAssistant'
-import { useLocation } from '@/composables/useLocationStore'
+import { executeConfirmCard, handleAgentAction, type AgentConfirmCard } from '@/utils/agentActions'
+import { createAiStreamSession, raceWithTimeout } from '@/utils/aiStreamSession'
+import { storeToRefs } from 'pinia'
+import { useLocationStore } from '@/stores/location'
+import { useActiveMapQueryPoint } from '@/composables/mapQueryPointBridge'
+import { DEFAULT_MAP_CENTER } from '@/constants/mapCenter'
 
 const ENTRY_COMPACT_KEY = 'ai_entry_compact'
 const MAX_MESSAGES = 24
 const MAX_STORAGE_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+function isDefaultMapCenter(lng: number, lat: number) {
+  return (
+    Math.abs(lng - DEFAULT_MAP_CENTER.lng) < 1e-5 &&
+    Math.abs(lat - DEFAULT_MAP_CENTER.lat) < 1e-5
+  )
+}
 
 interface UiMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   reasoning?: string
+  reasoningTime?: number
+  reasoningExpanded?: boolean
   time: number
   isRouteTip?: boolean
   isWelcome?: boolean
-  isFallback?: boolean
   isStopped?: boolean
   chainSteps?: AiChainStep[]
+  confirmCard?: AgentConfirmCard
 }
 
 const route = useRoute()
 const router = useRouter()
-const { currentLocation } = useLocation()
+const { currentLocation, hasPickedLocation } = storeToRefs(useLocationStore())
+/** 附近/生活圈地图当前查询点（与顶栏一致；优先于 store） */
+const mapQueryPoint = useActiveMapQueryPoint()
+
+/**
+ * 助手请求用的坐标：优先地图查询点。
+ * 仅默认城市中心且用户未主动选点（GPS/拖图/点选默认区）时不传，避免「假定位」。
+ */
+const resolveAssistantLocation = () => {
+  const map = mapQueryPoint.value
+  if (map) {
+    const mapUsable = hasPickedLocation.value || !isDefaultMapCenter(map.lng, map.lat)
+    if (mapUsable) {
+      const title = map.title?.trim()
+      const addressFromMap =
+        title && title !== '地图选点' && title !== '当前位置' ? title : undefined
+      return {
+        lng: map.lng,
+        lat: map.lat,
+        address: addressFromMap || currentLocation.value.address || title || undefined,
+      }
+    }
+  }
+  if (hasPickedLocation.value) {
+    return {
+      lng: currentLocation.value.lng,
+      lat: currentLocation.value.lat,
+      address: currentLocation.value.address || undefined,
+    }
+  }
+  return undefined
+}
+
+const hasUsableLocation = () => resolveAssistantLocation() != null
 
 const panelOpen = ref(false)
 const inputText = ref('')
 const inputFocused = ref(false)
 const typing = ref(false)
 const streaming = ref(false)
-const aiOnline = ref(true)
 let streamAbort: AbortController | null = null
 let stopByUser = false
 const messageListRef = ref<HTMLElement | null>(null)
 const hasPendingTip = ref(false)
 const quickQuestions = QUICK_QUESTIONS
 const pageShortcuts = PAGE_SHORTCUTS
+const confirmBusyId = ref<string | null>(null)
 
 const entryCompact = ref(false)
 try {
@@ -278,7 +389,10 @@ const messages = ref<UiMessage[]>([])
 
 const withTabbar = computed(() => !isDetailRoute(route.path))
 
-const hideFab = computed(() => route.path === '/photo-history')
+/** 拍摄页全屏操作时隐藏；街拍历史 / AI 生图页保留入口 */
+const hideFab = computed(
+  () => route.path === '/photo' || route.path.endsWith('/photo')
+)
 
 const welcomeTitle = computed(() => greetingTitle(route.path))
 const welcomeText = computed(() => greetingForRoute(route.path))
@@ -287,11 +401,28 @@ const showWelcome = computed(
   () => messages.value.length === 0 || messages.value.every((m) => m.isWelcome)
 )
 
-const displayMessages = computed(() => messages.value.filter((m) => !m.isWelcome))
+const displayMessages = computed(() =>
+  messages.value
+    .filter((m) => !m.isWelcome)
+    .map((m) => ({
+      ...m,
+      contentBlocks: m.content ? parseReplyBlocks(m.content) : [],
+      reasoningBlocks: m.reasoning ? parseReplyBlocks(m.reasoning) : [],
+    }))
+)
 
 const isGenerating = computed(() => typing.value || streaming.value)
 
-const parseBlocks = (text: string) => parseReplyBlocks(text)
+const streamMsgIdActive = ref<string | null>(null)
+
+const isReasoningExpanded = (msg: { reasoningExpanded?: boolean }) => msg.reasoningExpanded !== false
+
+const toggleReasoning = (id: string) => {
+  const idx = messages.value.findIndex((m) => m.id === id)
+  if (idx < 0) return
+  const cur = messages.value[idx]
+  cur.reasoningExpanded = !(cur.reasoningExpanded !== false)
+}
 
 const getStepClass = (step: AiChainStep) => {
   return {
@@ -330,7 +461,6 @@ const loadStoredChat = () => {
     if (!raw) return false
     const data = JSON.parse(raw) as {
       messages?: UiMessage[]
-      aiOnline?: boolean
       savedAt?: number
     }
     if (!data.messages?.length) return false
@@ -338,10 +468,19 @@ const loadStoredChat = () => {
       localStorage.removeItem(CHAT_STORAGE_KEY)
       return false
     }
-    messages.value = data.messages
-    if (typeof data.aiOnline === 'boolean') {
-      aiOnline.value = data.aiOnline
-    }
+    messages.value = data.messages.map((m) => {
+      if (m.confirmCard?.status === 'pending') {
+        return {
+          ...m,
+          confirmCard: {
+            ...m.confirmCard,
+            status: 'cancelled' as const,
+            resultText: '会话恢复后需重新发起确认',
+          },
+        }
+      }
+      return m
+    })
     return true
   } catch {
     return false
@@ -359,7 +498,6 @@ const persistChat = () => {
       CHAT_STORAGE_KEY,
       JSON.stringify({
         messages: normal,
-        aiOnline: aiOnline.value,
         savedAt: Date.now(),
       })
     )
@@ -372,16 +510,13 @@ if (!loadStoredChat()) {
   initWelcome()
 }
 
-watch([messages, aiOnline], persistChat, { deep: true })
+watch(messages, persistChat, { deep: true })
 
 watch(panelOpen, (open) => {
-  if (!open) {
-    stopByUser = false
-    streamAbort?.abort()
-    streamAbort = null
-    typing.value = false
-    streaming.value = false
+  if (open) {
+    scrollToBottom()
   }
+  // 收起面板不中断生成，避免误关丢回复；仅「停止」按钮会 abort
 })
 
 const markStreamStopped = (streamMsgId: string) => {
@@ -455,6 +590,10 @@ const openPanel = () => {
 }
 
 const clearChat = () => {
+  if (isGenerating.value) {
+    stopByUser = true
+    streamAbort?.abort()
+  }
   initWelcome()
   try {
     localStorage.removeItem(CHAT_STORAGE_KEY)
@@ -509,28 +648,15 @@ const pushRateLimitReply = (hint: string) => {
   })
 }
 
-const fetchAiReplyNonStream = async (_userText: string, signal?: AbortSignal) => {
-  const res = await chatAi(
-    {
-      routePath: route.path,
-      messages: buildChatPayload(messages.value),
-      currentLocation: currentLocation.value || undefined,
-    },
-    signal
-  )
-  aiOnline.value = true
-  messages.value.push({
-    id: nextId(),
-    role: 'assistant',
-    content: res.content,
-    time: Date.now(),
-  })
-}
+const STREAM_TIMEOUT_MS = 90000
+const EMPTY_STREAM_FALLBACK =
+  '已完成操作。若页面已跳转，可直接继续使用；需要说明可再问我一句。'
 
-const fetchAiReply = async (userText: string) => {
+const fetchAiReply = async (_userText: string) => {
   streamAbort?.abort()
   streamAbort = new AbortController()
   stopByUser = false
+  streamMsgIdActive.value = null
 
   typing.value = true
   streaming.value = false
@@ -546,180 +672,70 @@ const fetchAiReply = async (userText: string) => {
   const payload = {
     routePath: route.path,
     messages: payloadMessages,
-    currentLocation: currentLocation.value || undefined,
+    // 优先用地图页查询点（与顶栏「当前位置」一致），避免 store 与地图不同步
+    currentLocation: resolveAssistantLocation(),
   }
 
   const streamMsgId = nextId()
-  let streamStarted = false
-  const startTime = Date.now()
-  let reasoningContent = ''
+  streamMsgIdActive.value = streamMsgId
+
+  const session = createAiStreamSession({
+    messages,
+    streamMsgId,
+    onScroll: scrollToBottom,
+    onStarted: () => {
+      typing.value = false
+      streaming.value = true
+    },
+  })
 
   try {
-      await chatAiStream(
-        payload,
-        {
-          onChunk: (chunk) => {
-            if (!streamStarted) {
-              streamStarted = true
-              typing.value = false
-              streaming.value = true
-              messages.value.push({
-                id: streamMsgId,
-                role: 'assistant',
-                content: chunk,
-                time: Date.now(),
-                chainSteps: [],
-              })
-            } else {
-              const idx = messages.value.findIndex((m) => m.id === streamMsgId)
-              if (idx >= 0) {
-                messages.value[idx].content += chunk
-              }
-            }
-            scrollToBottom()
-          },
-          onReasoning: (chunk) => {
-            reasoningContent += chunk
-            if (!streamStarted) {
-              streamStarted = true
-              typing.value = false
-              streaming.value = true
-              messages.value.push({
-                id: streamMsgId,
-                role: 'assistant',
-                content: '',
-                reasoning: chunk,
-                time: Date.now(),
-                chainSteps: [],
-              })
-            } else {
-              const idx = messages.value.findIndex((m) => m.id === streamMsgId)
-              if (idx >= 0) {
-                messages.value[idx].reasoning = (messages.value[idx].reasoning || '') + chunk
-              }
-            }
-            scrollToBottom()
-          },
-          onAnswer: (chunk) => {
-            if (!streamStarted) {
-              streamStarted = true
-              typing.value = false
-              streaming.value = true
-              messages.value.push({
-                id: streamMsgId,
-                role: 'assistant',
-                content: chunk,
-                reasoning: reasoningContent || undefined,
-                time: Date.now(),
-                chainSteps: [],
-              })
-            } else {
-              const idx = messages.value.findIndex((m) => m.id === streamMsgId)
-              if (idx >= 0) {
-                messages.value[idx].content += chunk
-              }
-            }
-            scrollToBottom()
-          },
-          onChainStep: (step) => {
-            if (!streamStarted) {
-              streamStarted = true
-              typing.value = false
-              streaming.value = true
-              messages.value.push({
-                id: streamMsgId,
-                role: 'assistant',
-                content: '',
-                time: Date.now(),
-                chainSteps: [step],
-              })
-            } else {
-              const idx = messages.value.findIndex((m) => m.id === streamMsgId)
-              if (idx >= 0) {
-                const steps = messages.value[idx].chainSteps || []
-                // 如果已经有该步骤，更新它；否则添加
-                const existingIndex = steps.findIndex((s) => s.step === step.step)
-                if (existingIndex >= 0) {
-                  steps[existingIndex] = step
-                } else {
-                  steps.push(step)
-                }
-                messages.value[idx].chainSteps = [...steps]
-              }
-            }
-            scrollToBottom()
-          },
-          onDone: () => {
-            aiOnline.value = true
-            // 更新思考时间
-            const idx = messages.value.findIndex((m) => m.id === streamMsgId)
-            if (idx >= 0) {
-              const elapsed = Math.round((Date.now() - startTime) / 1000)
-              ;(messages.value[idx] as any).reasoningTime = elapsed
-            }
-          },
+    const streamPromise = chatAiStream(
+      payload,
+      {
+        onReasoning: (chunk) => session.appendReasoning(chunk),
+        onAnswer: (chunk) => session.appendAnswer(chunk),
+        onAction: (action) => {
+          handleAgentAction(action, router, (card) => {
+            session.setConfirmCard(card)
+            // 写入文本，保证多轮历史里保留「拟办」上下文（payload 不会进 buildChatPayload）
+            session.ensureFallbackContent(`已拟好待确认：${card.title}。${card.summary}`)
+          })
         },
-        streamAbort.signal
-      )
-    if (!streamStarted) {
+        onChainStep: (step) => session.upsertChainStep(step),
+        onDone: () => session.markDone(),
+      },
+      streamAbort.signal
+    )
+
+    await raceWithTimeout(streamPromise, STREAM_TIMEOUT_MS, () => streamAbort?.abort())
+
+    session.ensureFallbackContent(EMPTY_STREAM_FALLBACK)
+    if (!session.started) {
       throw new Error('empty stream')
     }
   } catch (err) {
     if (isAborted(err)) {
       if (stopByUser) {
-        if (streamStarted) {
-          markStreamStopped(streamMsgId)
-        } else {
-          removeMessageById(streamMsgId)
-        }
+        if (session.started) markStreamStopped(streamMsgId)
+        else removeMessageById(streamMsgId)
         showToast('已停止生成')
       }
       stopByUser = false
       return
     }
-    removeMessageById(streamMsgId)
+    if (!session.started) removeMessageById(streamMsgId)
 
     if (isRateLimited(err)) {
-      aiOnline.value = true
-      typing.value = false
-      streaming.value = false
       const hint = formatAiError(err)
       showToast(hint)
       pushRateLimitReply(hint)
-      trimMessages()
-      scrollToBottom()
       return
     }
 
-    try {
-      await fetchAiReplyNonStream(userText, streamAbort.signal)
-      typing.value = false
-      streaming.value = false
-      trimMessages()
-      scrollToBottom()
-      return
-    } catch (fallbackErr) {
-      if (isAborted(fallbackErr)) {
-        if (stopByUser) {
-          showToast('已停止生成')
-        }
-        stopByUser = false
-        return
-      }
-      if (isRateLimited(fallbackErr)) {
-        typing.value = false
-        streaming.value = false
-        const hint = formatAiError(fallbackErr)
-        showToast(hint)
-        pushRateLimitReply(hint)
-        trimMessages()
-        scrollToBottom()
-        return
-      }
-      typing.value = false
-      streaming.value = false
-      const hint = formatAiError(fallbackErr)
-      showToast(hint)
+    const hint = formatAiError(err)
+    showToast(hint)
+    if (!session.started) {
       messages.value.push({
         id: nextId(),
         role: 'assistant',
@@ -730,8 +746,44 @@ const fetchAiReply = async (userText: string) => {
   } finally {
     typing.value = false
     streaming.value = false
+    streamMsgIdActive.value = null
     streamAbort = null
     trimMessages()
+    scrollToBottom()
+  }
+}
+
+const confirmPrimaryLabel = (card: AgentConfirmCard) => {
+  if (card.confirmType === 'submit_feedback') return '确认提交'
+  if (card.confirmType === 'submit_vote') return '确认投票'
+  if (card.confirmType === 'open_photo') return '去拍摄'
+  return '确认'
+}
+
+const cancelConfirm = (msgId: string) => {
+  const idx = messages.value.findIndex((m) => m.id === msgId)
+  if (idx < 0 || !messages.value[idx].confirmCard) return
+  messages.value[idx].confirmCard = {
+    ...messages.value[idx].confirmCard!,
+    status: 'cancelled',
+    resultText: '已取消，未向服务器提交',
+  }
+  showToast('已取消')
+}
+
+const acceptConfirm = async (msgId: string) => {
+  const idx = messages.value.findIndex((m) => m.id === msgId)
+  if (idx < 0 || !messages.value[idx].confirmCard) return
+  const card = messages.value[idx].confirmCard!
+  if (card.status !== 'pending' || confirmBusyId.value) return
+
+  confirmBusyId.value = msgId
+  try {
+    const next = await executeConfirmCard(card, router)
+    const i = messages.value.findIndex((m) => m.id === msgId)
+    if (i >= 0) messages.value[i].confirmCard = next
+  } finally {
+    confirmBusyId.value = null
     scrollToBottom()
   }
 }
@@ -749,6 +801,14 @@ const sendUserMessage = async () => {
   inputText.value = ''
   trimMessages()
   scrollToBottom()
+
+  if (needsMapPoint(text) && !hasUsableLocation()) {
+    pushLocalReply(
+      '请先到「附近」页在地图上选点（或开启定位），再问活力、设施或反馈相关问题。点下方「附近」即可前往。'
+    )
+    showToast('请先到附近页选点')
+    return
+  }
 
   await fetchAiReply(text)
 }
@@ -768,8 +828,8 @@ const sendQuick = (q: string) => {
 .assistant-entry {
   pointer-events: auto;
   position: fixed;
-  right: 12px;
-  bottom: var(--app-tabbar-reserve);
+  right: 14px;
+  bottom: calc(var(--app-tabbar-reserve) + 14px);
   z-index: 600;
   display: flex;
   align-items: center;
@@ -793,6 +853,20 @@ const sendQuick = (q: string) => {
 
 .assistant-entry:active {
   transform: scale(0.96);
+}
+
+.assistant-entry.generating .entry-icon {
+  animation: entry-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes entry-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(10, 95, 212, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(10, 95, 212, 0);
+  }
 }
 
 .entry-icon {
@@ -853,7 +927,7 @@ const sendQuick = (q: string) => {
   pointer-events: auto;
   position: fixed;
   right: 10px;
-  bottom: var(--app-tabbar-reserve);
+  bottom: calc(var(--app-tabbar-reserve) + 14px);
   z-index: 650;
   width: min(380px, calc(100vw - 20px));
   height: min(50vh, 400px);
@@ -1134,11 +1208,6 @@ const sendQuick = (q: string) => {
   border-radius: 6px;
 }
 
-.tip-tag.offline {
-  color: #ed6a0c;
-  background: #fff7e8;
-}
-
 .tip-tag.stopped {
   color: #646566;
   background: #f2f3f5;
@@ -1151,12 +1220,103 @@ const sendQuick = (q: string) => {
   font-weight: 400;
 }
 
+.confirm-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f0f7ff 0%, #fff 100%);
+  border: 1px solid #c8e0ff;
+}
+
+.confirm-card.done {
+  border-color: #b7eb8f;
+  background: #f6ffed;
+}
+
+.confirm-card.cancelled,
+.confirm-card.failed {
+  border-color: #e5e5e5;
+  background: #fafafa;
+}
+
+.confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1989fa;
+  margin-bottom: 6px;
+}
+
+.confirm-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #323233;
+}
+
+.confirm-result {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #07c160;
+}
+
+.confirm-card.failed .confirm-result {
+  color: #ee0a24;
+}
+
+.confirm-card.cancelled .confirm-result {
+  color: #969799;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.confirm-btn {
+  flex: 1;
+  height: 34px;
+  border-radius: 17px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.confirm-btn.ghost {
+  background: #fff;
+  color: #646566;
+  border: 1px solid #dcdee0;
+}
+
+.confirm-btn.primary {
+  background: linear-gradient(135deg, #4dabf7, #1989fa);
+  color: #fff;
+}
+
+.confirm-btn:disabled {
+  opacity: 0.55;
+}
+
+.confirm-status-tag {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #969799;
+}
+
 .reply-p {
   margin: 0 0 6px;
 }
 
 .reply-p:last-child {
   margin-bottom: 0;
+}
+
+.reply-placeholder {
+  color: #969799;
+  font-size: 12px;
 }
 
 .reply-ul {
@@ -1168,40 +1328,52 @@ const sendQuick = (q: string) => {
   margin-bottom: 3px;
 }
 
-/* 思考链区域样式 */
+/* 深度思考：DeepSeek 风格可折叠 */
 .reasoning-section {
   margin-bottom: 10px;
-  padding: 8px 10px;
-  background: #f8f9fa;
-  border-radius: 8px;
-  border-left: 2px solid #e0e0e0;
 }
 
-.reasoning-header {
+.reasoning-toggle {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 6px;
-  font-size: 11px;
-  color: #969799;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #646566;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.reasoning-icon {
+  color: #7c5cfc;
 }
 
 .reasoning-label {
+  flex: 1;
   font-weight: 500;
 }
 
-.reasoning-time {
-  font-size: 10px;
+.reasoning-chevron {
+  color: #c8c9cc;
 }
 
 .reasoning-content {
+  margin-top: 8px;
+  padding: 0 0 2px 10px;
+  border-left: 2px solid #e8e8e8;
   font-size: 12px;
-  line-height: 1.5;
-  color: #8a8b8d;
+  line-height: 1.65;
+  color: #8c8c8c;
+  max-height: 220px;
+  overflow-y: auto;
 }
 
 .reasoning-p {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
 }
 
 .reasoning-p:last-child {
@@ -1209,7 +1381,7 @@ const sendQuick = (q: string) => {
 }
 
 .reasoning-ul {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
   padding-left: 14px;
 }
 

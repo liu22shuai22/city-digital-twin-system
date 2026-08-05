@@ -37,25 +37,6 @@
         </div>
       </transition>
 
-      <div v-if="mapFacilities.length" class="category-float">
-        <div class="category-scroll">
-          <button
-            v-for="cat in facilityCategories"
-            :key="cat.name"
-            type="button"
-            class="cat-chip"
-            :class="{ active: activeCategory === cat.name }"
-            @click="activeCategory = cat.name"
-          >
-            <span class="chip-dot" :style="{ background: cat.color }" />
-            <span>{{ cat.label }}</span>
-            <span v-if="cat.name !== 'all' && categoryCount(cat.name)" class="chip-count">
-              {{ categoryCount(cat.name) }}
-            </span>
-          </button>
-        </div>
-      </div>
-
     </div>
 
     <div
@@ -66,64 +47,35 @@
       }"
       :style="{ height: panelHeightPx + 'px' }"
     >
-      <div
-        class="panel-drag"
-        @touchstart.passive="onTouchStart"
+      <BottomPanelHandle
+        :panel-snap="panelSnap"
+        @touchstart="onTouchStart"
         @touchmove="onTouchMove"
         @touchend="onTouchEnd"
         @mousedown="onMouseDown"
-        @click="onHandleTap"
-      >
-        <span class="drag-bar" />
-        <div class="snap-dots" aria-label="面板高度">
-          <button
-            type="button"
-            class="snap-dot"
-            :class="{ active: panelSnap === 'collapsed' }"
-            aria-label="收起"
-            @click.stop="onSnapDotClick('collapsed', $event)"
-          />
-          <button
-            type="button"
-            class="snap-dot"
-            :class="{ active: panelSnap === 'half' }"
-            aria-label="半屏"
-            @click.stop="onSnapDotClick('half', $event)"
-          />
-          <button
-            type="button"
-            class="snap-dot"
-            :class="{ active: panelSnap === 'full' }"
-            aria-label="全屏"
-            @click.stop="onSnapDotClick('full', $event)"
-          />
-        </div>
-        <span class="drag-hint-text">拖动调节 · 双击全屏</span>
-      </div>
+        @tap="onHandleTap"
+        @snap="onSnapDotClick"
+      />
 
       <div v-show="panelExpanded" class="panel-body">
         <van-loading v-if="loading && !hasContent" size="20px" vertical class="panel-loading">
           正在分析周边活力…
         </van-loading>
 
-        <template v-else-if="!hasVitalityData && facilityCount === 0">
-          <div class="empty-block">
-            <van-empty image="search" description="本位置暂无分析数据">
-              <p class="empty-tip">
-                以地图中心为圆心 500 米内暂无街景采样，无法计算活力分与绿视率。
-                <template v-if="nearestDistanceText">{{ nearestDistanceText }}</template>
-              </p>
-              <van-button
-                v-if="canJumpNearestSample"
-                round
-                type="primary"
-                block
-                @click="goNearestSample"
-              >
-                前往最近有数据的区域
-              </van-button>
-            </van-empty>
-          </div>
+        <template v-else-if="!hasVitalityData && !highComfortPhotos.length">
+          <AnalysisEmptyState
+            :primary-label="
+              canJumpNearestSample
+                ? '前往最近有数据的区域'
+                : `前往${CITY_NAME}默认区域`
+            "
+            @primary="canJumpNearestSample ? goNearestSample() : goDefaultCenter()"
+          >
+            <template #tip>
+              以地图中心为圆心 500 米内暂无街景采样。可拖动地图选点，或前往最近有数据的区域。
+              <template v-if="nearestDistanceText">{{ nearestDistanceText }}</template>
+            </template>
+          </AnalysisEmptyState>
         </template>
 
         <template v-else>
@@ -134,39 +86,16 @@
             <van-skeleton title :row="3" />
           </div>
 
-          <div
+          <HomeVitalityHero
             v-else-if="hasVitalityData && vitalityScore != null"
-            class="hero-block"
-            :class="scoreLevelClass"
-          >
-            <div class="score-gauge">
-              <svg viewBox="0 0 100 100" class="gauge-svg" aria-hidden="true">
-                <circle class="gauge-track" cx="50" cy="50" r="42" />
-                <circle
-                  class="gauge-progress"
-                  cx="50"
-                  cy="50"
-                  r="42"
-                  :style="{ strokeDashoffset: gaugeOffset }"
-                />
-              </svg>
-              <div class="gauge-center">
-                <span class="gauge-num">{{ displayScore }}</span>
-                <span class="gauge-label">活力分</span>
-              </div>
-            </div>
-            <div class="hero-side">
-              <span class="level-pill">{{ scoreLevelText }}</span>
-              <p v-if="greenLabel" class="green-line">
-                <van-icon name="flower-o" />
-                {{ greenLabel }}
-              </p>
-              <div v-if="greenPercent != null" class="green-bar">
-                <div class="green-fill" :style="{ width: greenPercent + '%' }" />
-              </div>
-              <p v-if="overallSuggestion" class="hero-quote">{{ overallSuggestion }}</p>
-            </div>
-          </div>
+            :display-score="displayScore"
+            :gauge-offset="gaugeOffset"
+            :level-class="scoreLevelClass"
+            :level-text="scoreLevelText"
+            :green-label="greenLabel"
+            :green-percent="greenPercent"
+            :suggestion="overallSuggestion"
+          />
 
           <p v-else class="no-vitality-tip">
             <van-icon name="info-o" />
@@ -188,17 +117,13 @@
               <van-icon name="photograph" />
               {{ streetSampleCount }} 处街景
             </span>
-            <span v-if="facilityCount > 0" class="meta-pill">
-              <van-icon name="shop-o" />
-              {{ facilityCount }} 处设施
+            <span v-if="comfortStreets.length" class="meta-pill">
+              <van-icon name="guide-o" />
+              {{ comfortStreets.length }} 条舒适街道
             </span>
           </div>
 
           <div class="action-bar">
-            <button type="button" class="action-btn" @click="goLifeCircle">
-              <van-icon name="clock-o" />
-              生活圈
-            </button>
             <button type="button" class="action-btn" @click="goFeedbackHere">
               <van-icon name="edit" />
               提建议
@@ -214,6 +139,17 @@
             </button>
           </div>
 
+          <button type="button" class="life-circle-cta" @click="goLifeCircle">
+            <span class="cta-icon">
+              <van-icon name="clock-o" />
+            </span>
+            <span class="cta-text">
+              <strong>去生活圈看配套设施</strong>
+              <em>医院、学校、公园等请在 15 分钟步行圈查看</em>
+            </span>
+            <van-icon name="arrow" class="cta-arrow" />
+          </button>
+
           <div class="section-head">
             <h3 class="list-title">附近舒适街道</h3>
             <span v-if="comfortStreets.length" class="list-count">
@@ -228,8 +164,11 @@
               class="comfort-street-card"
               @click="navigateToStreet(street)"
             >
-              <div class="street-score">
-                <span class="score-value">{{ street.vitalityScore }}</span>
+              <div
+                class="street-score"
+                :style="{ background: getComfortScoreGradient(street.vitalityScore) }"
+              >
+                <span class="score-value">{{ formatVitalityScore(street.vitalityScore) }}</span>
                 <span class="score-label">活力分</span>
               </div>
               <div class="street-info">
@@ -239,10 +178,10 @@
                   <div class="green-track">
                     <div
                       class="green-fill"
-                      :style="{ width: street.greenViewRate + '%' }"
+                      :style="{ width: Math.min(100, formatGreenRate(street.greenViewRate)) + '%' }"
                     />
                   </div>
-                  <span class="green-value">{{ street.greenViewRate }}%</span>
+                  <span class="green-value">{{ formatGreenRate(street.greenViewRate) }}%</span>
                 </div>
                 <p class="street-evaluation">{{ getStreetEvaluation(street.vitalityScore) }}</p>
               </div>
@@ -250,115 +189,48 @@
             </div>
           </div>
 
-          <div class="section-head">
-            <h3 class="list-title">附近设施</h3>
-            <button
-              v-if="filteredFacilityList.length > displayLimit && !showAllFacilities"
-              type="button"
-              class="more-link"
-              @click="showAllFacilities = true"
-            >
-              展开 {{ filteredFacilityList.length }} 处
-            </button>
-            <button
-              v-else-if="filteredFacilityList.length > displayLimit"
-              type="button"
-              class="more-link"
-              @click="goLifeCircle"
-            >
-              生活圈查看
-              <van-icon name="arrow" />
-            </button>
-            <span v-else-if="filteredFacilityList.length" class="list-count">
-              {{ filteredFacilityList.length }} 处
-            </span>
+          <div v-if="highComfortPhotos.length" class="section-head">
+            <h3 class="list-title">附近街拍</h3>
+            <span class="list-count">{{ highComfortPhotos.length }} 张</span>
           </div>
 
-          <van-empty
-            v-if="filteredFacilityList.length === 0 && mapFacilities.length > 0"
-            image="default"
-            :description="`暂无${activeCategoryLabel}类设施`"
-          >
-            <van-button round type="primary" size="small" plain @click="activeCategory = 'all'">
-              查看全部
-            </van-button>
-          </van-empty>
-
-          <van-empty
-            v-else-if="filteredFacilityList.length === 0"
-            image="default"
-            description="500 米内暂无设施"
-          >
-            <van-button round type="primary" size="small" plain @click="goLifeCircle">
-              查看 15 分钟生活圈
-            </van-button>
-          </van-empty>
-
-          <div v-else class="facility-list">
+          <div v-if="highComfortPhotos.length" class="facility-list">
             <div
-              v-for="item in displayedFacilities"
+              v-for="item in displayedPhotos"
               :key="item.id"
-              class="facility-item"
-              :class="{ active: activeFacilityId === item.id, 'photo-item': (item as PhotoCardItem).isPhoto }"
-              @click="openItem(item)"
+              class="facility-item photo-item"
+              @click="focusPhoto(item)"
             >
-              <template v-if="(item as PhotoCardItem).isPhoto">
-                <div class="photo-thumb">
-                  <img
-                    :src="resolveMediaUrl((item as PhotoCardItem).imageUrl)"
-                    alt="街拍照片"
-                    class="thumb-img"
-                  />
-                  <span
-                    class="comfort-badge"
-                    :style="{ background: getComfortColor((item as PhotoCardItem).comfortScore || 0) }"
-                  >
-                    {{ (item as PhotoCardItem).comfortScore }}分
-                  </span>
-                </div>
-                <div class="facility-info">
-                  <span class="facility-name">{{ (item as PhotoCardItem).address || '市民街拍' }}</span>
-                  <p class="photo-evaluation">{{ (item as PhotoCardItem).evaluation || '暂无评价' }}</p>
-                  <div class="distance-row">
-                    <div class="distance-bar">
-                      <div
-                        class="distance-fill"
-                        :style="{
-                          width: distancePercent(item as HomeFacility) + '%',
-                          background: '#1989fa',
-                        }"
-                      />
-                    </div>
-                    <span class="distance-text">{{ item.distance }}</span>
-                  </div>
-                </div>
-                <van-icon name="arrow" class="facility-arrow" />
-              </template>
-              <template v-else>
+              <div class="photo-thumb">
+                <img
+                  :src="resolveMediaUrl(item.imageUrl)"
+                  alt="街拍照片"
+                  class="thumb-img"
+                />
                 <span
-                  class="facility-icon"
-                  :style="{ background: categoryColor(item.category) }"
+                  class="comfort-badge"
+                  :style="{ background: getComfortColor(item.comfortScore || 0) }"
                 >
-                  <van-icon :name="categoryIcon(item.category)" color="#fff" />
+                  {{ item.comfortScore }}分
                 </span>
-                <div class="facility-info">
-                  <span class="facility-name">{{ item.name }}</span>
-                  <div class="distance-row">
-                    <div class="distance-bar">
-                      <div
-                        class="distance-fill"
-                        :style="{
-                          width: distancePercent(item) + '%',
-                          background: categoryColor(item.category),
-                        }"
-                      />
-                    </div>
-                    <span class="distance-text">{{ item.distance }}</span>
+              </div>
+              <div class="facility-info">
+                <span class="facility-name">{{ item.address || '市民街拍' }}</span>
+                <p class="photo-evaluation">{{ item.evaluation || '暂无评价' }}</p>
+                <div class="distance-row">
+                  <div class="distance-bar">
+                    <div
+                      class="distance-fill"
+                      :style="{
+                        width: distancePercent(item) + '%',
+                        background: '#1989fa',
+                      }"
+                    />
                   </div>
-                  <span class="facility-meta">{{ item.category }}</span>
+                  <span class="distance-text">{{ item.distance }}</span>
                 </div>
-                <van-icon name="arrow" class="facility-arrow" />
-              </template>
+              </div>
+              <van-icon name="arrow" class="facility-arrow" />
             </div>
           </div>
         </template>
@@ -370,107 +242,49 @@
           <span class="collapsed-desc">
             {{ scoreLevelText }}
             <template v-if="greenLabel"> · {{ greenLabel }}</template>
-            <template v-if="topStreets.length"> · {{ topStreets.length }} 处设施</template>
+            <template v-if="comfortStreets.length"> · {{ comfortStreets.length }} 条街道</template>
           </span>
         </template>
-        <template v-else-if="topStreets.length">
-          <span>{{ topStreets.length }} 处附近设施</span>
+        <template v-else-if="highComfortPhotos.length">
+          <span>{{ highComfortPhotos.length }} 张附近街拍</span>
         </template>
         <template v-else>
-          <span>周边分析结果</span>
+          <span>周边活力分析</span>
         </template>
         <span class="expand-hint">上拉展开 · 双击全屏</span>
       </div>
     </div>
-
-    <van-popup v-model:show="showFacilityPopup" round position="bottom" :style="{ maxHeight: '48%' }">
-      <div v-if="selectedFacility" class="popup-content">
-        <div class="popup-handle" />
-        <span
-          class="popup-type-icon"
-          :style="{ background: categoryColor(selectedFacility.category) }"
-        >
-          <van-icon :name="categoryIcon(selectedFacility.category)" color="#fff" />
-        </span>
-        <h3 class="popup-name">{{ selectedFacility.name }}</h3>
-        <p class="popup-meta">
-          <van-tag plain type="primary" size="medium">{{ selectedFacility.category }}</van-tag>
-          <span v-if="selectedFacility.distance">{{ selectedFacility.distance }}</span>
-        </p>
-        <p v-if="selectedFacility.address" class="popup-address">
-          <van-icon name="location-o" />
-          {{ selectedFacility.address }}
-        </p>
-        <p v-else-if="hasVitalityData" class="popup-tip">
-          基于 500 米范围街景与 POI 数据分析
-        </p>
-        <div class="popup-actions">
-          <van-button round plain type="primary" size="small" @click="goLifeCircle">
-            15 分钟生活圈
-          </van-button>
-          <van-button round plain type="primary" size="small" @click="goFeedbackHere">
-            在此提建议
-          </van-button>
-          <van-button round type="primary" size="small" @click="showFacilityPopup = false">
-            关闭
-          </van-button>
-        </div>
-      </div>
-    </van-popup>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import MapContainer, { type MapMarkerItem } from '@/components/MapContainer.vue'
 import LocationBar from '@/components/LocationBar.vue'
-import { getAroundVitality, getAroundFacilities, getStreetPhotosNearby } from '@/api'
+import BottomPanelHandle from '@/components/BottomPanelHandle.vue'
+import AnalysisEmptyState from '@/components/AnalysisEmptyState.vue'
+import HomeVitalityHero from '@/components/HomeVitalityHero.vue'
+import { getAroundVitality, getStreetPhotosNearby } from '@/api'
 import { showToast } from 'vant'
-import { wgs84ToGcj02, gcj02ToWgs84 } from '@/utils/coordTransform'
-import { DEFAULT_MAP_CENTER } from '@/constants/demoLocation'
+import { wgs84ToGcj02 } from '@/utils/coordTransform'
+import { CITY_NAME } from '@/constants/mapCenter'
 import { resolveMediaUrl } from '@/utils/mediaUrl'
 import {
-  categoryColor,
-  categoryIcon,
   distanceBucketPercent,
-  FACILITY_CATEGORIES,
   formatFacilityDistanceM,
-  matchesCategoryFilter,
 } from '@/utils/facilityCategory'
 import { useBottomPanel } from '@/composables/useBottomPanel'
-import { useLocation } from '@/composables/useLocationStore'
+import {
+  useMapQueryPoint,
+  type SetQueryPointOptions,
+} from '@/composables/useMapQueryPoint'
 
 const QUERY_RADIUS_M = 500
 const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 42
 const COACH_KEY = 'home_map_coach_seen'
 const PANEL_STORAGE_KEY = 'home_panel_snap'
 const DISPLAY_LIMIT = 5
-
-const facilityCategories = FACILITY_CATEGORIES
-
-const { setLocation } = useLocation()
-
-interface MapFacility {
-  id: number
-  name: string
-  lng: number
-  lat: number
-  distance: number
-  categoryLabel: string
-  address?: string
-}
-
-interface HomeFacility {
-  id: number
-  name: string
-  category: string
-  distance: string
-  distanceM?: number
-  lat?: number
-  lng?: number
-  address?: string
-}
 
 interface StreetPhoto {
   id: number
@@ -493,7 +307,21 @@ interface ComfortStreet {
   distanceM: number
 }
 
+interface PhotoCardItem {
+  id: number
+  name: string
+  distance: string
+  distanceM?: number
+  lat?: number
+  lng?: number
+  address?: string
+  imageUrl?: string
+  comfortScore?: number
+  evaluation?: string
+}
+
 const router = useRouter()
+const route = useRoute()
 
 const {
   panelSnap,
@@ -521,13 +349,25 @@ watch(panelHeightPx, refreshMapSize)
 watch(isDraggingPanel, (dragging, wasDragging) => {
   if (wasDragging && !dragging) refreshMapSize()
 })
-const queryLng = ref(DEFAULT_MAP_CENTER.lng)
-const queryLat = ref(DEFAULT_MAP_CENTER.lat)
-const [initGcjLng, initGcjLat] = wgs84ToGcj02(DEFAULT_MAP_CENTER.lng, DEFAULT_MAP_CENTER.lat)
-const mapCenter = ref<[number, number]>([initGcjLat, initGcjLng])
+const {
+  queryLng,
+  queryLat,
+  mapCenter,
+  locationTitle,
+  locationSubtitle,
+  isMapDragging,
+  isLocating,
+  setQueryPoint: applyQueryPoint,
+  relocate: relocateBase,
+  goDefaultCenter: goDefaultCenterBase,
+  onMapReady: onMapReadyBase,
+  onMapMoveStart: onMapMoveStartBase,
+  onMapMoveEnd: onMapMoveEndBase,
+} = useMapQueryPoint({
+  initialTitle: '正在定位…',
+  initialSubtitle: '分析范围 · 拖动地图选点',
+})
 
-const locationTitle = ref('正在定位…')
-const locationSubtitle = ref('分析范围 · 拖动地图选点')
 const hasVitalityData = ref(false)
 const vitalityScore = ref<number | null>(null)
 const greenLabel = ref('')
@@ -535,12 +375,9 @@ const greenViewDesc = ref('')
 const popularityDesc = ref('')
 const overallSuggestion = ref('')
 const streetSampleCount = ref(0)
-const facilityCount = ref(0)
 const nearestDistanceText = ref('')
 const nearestSampleLng = ref<number | null>(null)
 const nearestSampleLat = ref<number | null>(null)
-const topStreets = ref<HomeFacility[]>([])
-const mapFacilities = ref<MapFacility[]>([])
 const streetPhotos = ref<StreetPhoto[]>([])
 const comfortStreets = ref<ComfortStreet[]>([])
 const loading = ref(false)
@@ -548,41 +385,15 @@ const mapMarkers = ref<MapMarkerItem[]>([])
 const queryCircles = ref<
   Array<{ lat: number; lng: number; radiusM: number; color?: string; fillColor?: string }>
 >([])
-const isMapDragging = ref(false)
 const showMapCoach = ref(false)
-const activeFacilityId = ref<number | null>(null)
-const showFacilityPopup = ref(false)
-const selectedFacility = ref<HomeFacility | null>(null)
-const activeCategory = ref('all')
-const showAllFacilities = ref(false)
 const displayScore = ref(0)
 
-
-
-let mapReady = false
 let fetchSeq = 0
 let scoreAnimFrame = 0
-let pendingRelocate = false
-let suppressMoveEnd = false
-let moveDebounce: ReturnType<typeof setTimeout> | null = null
 
 const hasContent = computed(
-  () => hasVitalityData.value || facilityCount.value > 0 || topStreets.value.length > 0
+  () => hasVitalityData.value || highComfortPhotos.value.length > 0 || comfortStreets.value.length > 0
 )
-
-const displayLimit = DISPLAY_LIMIT
-
-const activeCategoryLabel = computed(
-  () => facilityCategories.find((c) => c.name === activeCategory.value)?.label || ''
-)
-
-const filteredMapFacilities = computed(() =>
-  mapFacilities.value.filter((f) =>
-    matchesCategoryFilter(f.categoryLabel, activeCategory.value)
-  )
-)
-
-const isLocating = computed(() => locationTitle.value === '正在定位…')
 
 const canJumpNearestSample = computed(
   () =>
@@ -592,32 +403,38 @@ const canJumpNearestSample = computed(
 )
 
 const mapStatsLabel = computed(() => {
-  const total = mapFacilities.value.length
-  if (!total) return ''
-  const n = filteredMapFacilities.value.length
-  return `${n}/${total} 处`
+  if (hasVitalityData.value && vitalityScore.value != null) {
+    return `活力 ${Math.round(vitalityScore.value)}`
+  }
+  if (comfortStreets.value.length) {
+    return `${comfortStreets.value.length} 条街道`
+  }
+  return ''
 })
-
-interface PhotoCardItem {
-  id: number
-  name: string
-  category: string
-  distance: string
-  distanceM?: number
-  lat?: number
-  lng?: number
-  address?: string
-  imageUrl?: string
-  comfortScore?: number
-  evaluation?: string
-  isPhoto: boolean
-}
 
 const getComfortColor = (score: number): string => {
   if (score >= 70) return '#07c160'
   if (score >= 50) return '#ffd666'
   if (score >= 30) return '#ff976a'
   return '#ee0a24'
+}
+
+/** 活力分色块渐变：高/中/低区分，避免 52 分也显示成高活力绿色 */
+const getComfortScoreGradient = (score: number): string => {
+  if (score >= 70) return 'linear-gradient(135deg, #07c160, #10b981)'
+  if (score >= 50) return 'linear-gradient(135deg, #f5a623, #f7c948)'
+  if (score >= 30) return 'linear-gradient(135deg, #ff976a, #ffb089)'
+  return 'linear-gradient(135deg, #ee0a24, #ff6b6b)'
+}
+
+const formatGreenRate = (rate: number | null | undefined): number => {
+  if (rate == null || Number.isNaN(rate)) return 0
+  return Math.round(rate)
+}
+
+const formatVitalityScore = (score: number | null | undefined): string => {
+  if (score == null || Number.isNaN(score)) return '--'
+  return Number.isInteger(score) ? String(score) : score.toFixed(1)
 }
 
 const getStreetEvaluation = (score: number): string => {
@@ -627,13 +444,12 @@ const getStreetEvaluation = (score: number): string => {
   return '绿化较少，希望多种点树'
 }
 
-const highComfortPhotos = computed(() => {
+const highComfortPhotos = computed((): PhotoCardItem[] => {
   return streetPhotos.value
     .filter((p) => p.comfortScore > 70)
     .map((p) => ({
       id: p.id,
       name: '市民街拍',
-      category: '街拍',
       distance: formatFacilityDistanceM(p.distanceM ?? 0),
       distanceM: p.distanceM,
       lat: p.lat,
@@ -642,64 +458,11 @@ const highComfortPhotos = computed(() => {
       imageUrl: p.imageUrl,
       comfortScore: p.comfortScore,
       evaluation: p.evaluation,
-      isPhoto: true,
     }))
     .sort((a, b) => (a.distanceM ?? 0) - (b.distanceM ?? 0))
 })
 
-const mergedFacilityList = computed((): (HomeFacility | PhotoCardItem)[] => {
-  const fromMap = filteredMapFacilities.value
-    .map((f) => ({
-      id: f.id,
-      name: f.name,
-      category: f.categoryLabel,
-      distance: formatFacilityDistanceM(f.distance),
-      distanceM: f.distance,
-      lat: f.lat,
-      lng: f.lng,
-      address: f.address,
-      isPhoto: false,
-    }))
-    .sort((a, b) => (a.distanceM ?? 0) - (b.distanceM ?? 0))
-
-  const photos = highComfortPhotos.value
-
-  const merged: (HomeFacility | PhotoCardItem)[] = []
-  let photoIndex = 0
-  let facilityIndex = 0
-
-  while (photoIndex < photos.length || facilityIndex < fromMap.length) {
-    if (photoIndex < photos.length && facilityIndex < fromMap.length) {
-      const photoDist = photos[photoIndex].distanceM ?? 0
-      const facilityDist = fromMap[facilityIndex].distanceM ?? 0
-      if (photoDist <= facilityDist) {
-        merged.push(photos[photoIndex++])
-      } else {
-        merged.push(fromMap[facilityIndex++])
-      }
-    } else if (photoIndex < photos.length) {
-      merged.push(photos[photoIndex++])
-    } else {
-      merged.push(fromMap[facilityIndex++])
-    }
-  }
-
-  if (merged.length) return merged
-
-  return topStreets.value
-    .filter((f) => matchesCategoryFilter(f.category, activeCategory.value))
-    .map((f) => ({ ...enrichFacility(f), isPhoto: false }))
-})
-
-const filteredFacilityList = computed(() => mergedFacilityList.value)
-
-const displayedFacilities = computed(() => {
-  const list = filteredFacilityList.value
-  return showAllFacilities.value ? list : list.slice(0, DISPLAY_LIMIT)
-})
-
-const categoryCount = (tab: string) =>
-  mapFacilities.value.filter((f) => matchesCategoryFilter(f.categoryLabel, tab)).length
+const displayedPhotos = computed(() => highComfortPhotos.value.slice(0, DISPLAY_LIMIT))
 
 const greenPercent = computed(() => {
   const m = greenLabel.value.match(/([\d.]+)\s*%/)
@@ -773,21 +536,7 @@ const insightItems = computed(() => {
   return items
 })
 
-const enrichFacility = (f: HomeFacility): HomeFacility => {
-  const full = mapFacilities.value.find((m) => m.name === f.name)
-  if (!full) return f
-  return {
-    ...f,
-    id: full.id,
-    distanceM: full.distance,
-    lat: full.lat,
-    lng: full.lng,
-    address: full.address,
-    category: full.categoryLabel || f.category,
-  }
-}
-
-const distancePercent = (item: HomeFacility) => {
+const distancePercent = (item: { distanceM?: number; distance: string }) => {
   if (item.distanceM != null) {
     return Math.min(100, Math.round((item.distanceM / QUERY_RADIUS_M) * 100))
   }
@@ -795,19 +544,7 @@ const distancePercent = (item: HomeFacility) => {
 }
 
 const buildMapMarkers = (gcjLat: number, gcjLng: number): MapMarkerItem[] => {
-  const list: MapMarkerItem[] = filteredMapFacilities.value.map((f) => {
-    const [mLng, mLat] = wgs84ToGcj02(f.lng, f.lat)
-    return {
-      id: f.id,
-      lat: mLat,
-      lng: mLng,
-      name: f.name,
-      color: categoryColor(f.categoryLabel),
-      highlighted: f.id === activeFacilityId.value,
-      popup: `${f.name}（${f.categoryLabel}）`,
-      isPhoto: false,
-    }
-  })
+  const list: MapMarkerItem[] = []
 
   streetPhotos.value.forEach((photo) => {
     const [photoLng, photoLat] = wgs84ToGcj02(photo.lng, photo.lat)
@@ -829,11 +566,6 @@ const buildMapMarkers = (gcjLat: number, gcjLng: number): MapMarkerItem[] => {
   return list
 }
 
-const syncMapCenter = () => {
-  const [gcjLng, gcjLat] = wgs84ToGcj02(queryLng.value, queryLat.value)
-  mapCenter.value = [gcjLat, gcjLng]
-}
-
 const updateMapOverlays = () => {
   const [gcjLng, gcjLat] = wgs84ToGcj02(queryLng.value, queryLat.value)
   queryCircles.value = [
@@ -848,46 +580,22 @@ const updateMapOverlays = () => {
   mapMarkers.value = buildMapMarkers(gcjLat, gcjLng)
 }
 
-watch(activeFacilityId, () => updateMapOverlays())
-watch(activeCategory, () => {
-  activeFacilityId.value = null
-  showAllFacilities.value = false
-  updateMapOverlays()
-})
-
 const setQueryPoint = (
   lng: number,
   lat: number,
   title: string,
   subtitle?: string,
-  syncMap = true
+  syncMap = true,
+  picked = true
 ) => {
-  queryLng.value = lng
-  queryLat.value = lat
-  locationTitle.value = title
-  locationSubtitle.value = subtitle ?? '分析范围 · 拖动地图可改位置'
-  
-  // 更新位置 store，供 AI 助手使用
-  setLocation(lng, lat, title !== '正在定位…' && title !== '地图选点' ? title : undefined)
-  
-  activeFacilityId.value = null
-  activeCategory.value = 'all'
-  showAllFacilities.value = false
+  applyQueryPoint(lng, lat, {
+    title,
+    subtitle: subtitle ?? '分析范围 · 拖动地图可改位置',
+    syncMap,
+    picked,
+  })
   updateMapOverlays()
   fetchData(lng, lat)
-
-  if (!syncMap) return
-
-  const applyView = () => {
-    suppressMoveEnd = true
-    syncMapCenter()
-    setTimeout(() => {
-      suppressMoveEnd = false
-    }, 450)
-  }
-
-  if (mapReady) nextTick(applyView)
-  else pendingRelocate = true
 }
 
 const dismissCoach = () => {
@@ -903,47 +611,32 @@ const refreshAnalysis = () => {
   fetchData(queryLng.value, queryLat.value)
 }
 
-const openFacility = (item: HomeFacility) => {
-  const enriched = enrichFacility(item)
-  activeFacilityId.value = enriched.id
-  selectedFacility.value = enriched
-  showFacilityPopup.value = true
-  updateMapOverlays()
-}
-
-const openItem = (item: HomeFacility | PhotoCardItem) => {
-  if ((item as PhotoCardItem).isPhoto) {
-    const photoItem = item as PhotoCardItem
-    if (photoItem.lat != null && photoItem.lng != null) {
-      const [gcjLng, gcjLat] = wgs84ToGcj02(photoItem.lng, photoItem.lat)
-      mapCenter.value = [gcjLat, gcjLng]
-      activeFacilityId.value = null
-      updateMapOverlays()
-      showToast('已定位到街拍位置')
-    }
-  } else {
-    openFacility(item as HomeFacility)
-  }
+const focusPhoto = (item: PhotoCardItem) => {
+  if (item.lat == null || item.lng == null) return
+  const [gcjLng, gcjLat] = wgs84ToGcj02(item.lng, item.lat)
+  mapCenter.value = [gcjLat, gcjLng]
+  showToast('已定位到街拍位置')
 }
 
 const onMarkerClick = (marker: MapMarkerItem) => {
-  const id = typeof marker.id === 'number' ? marker.id : parseInt(String(marker.id), 10)
-  if (!id || Number.isNaN(id)) return
-  const found =
-    filteredMapFacilities.value.find((f) => f.id === id) ||
-    mapFacilities.value.find((f) => f.id === id)
-  if (!found) return
-  const listItem = mergedFacilityList.value.find((f) => f.id === found.id) || {
-    id: found.id,
-    name: found.name,
-    category: found.categoryLabel,
-    distance: formatFacilityDistanceM(found.distance),
-    distanceM: found.distance,
-    lat: found.lat,
-    lng: found.lng,
-    address: found.address,
-  }
-  openFacility(listItem)
+  const idStr = String(marker.id ?? '')
+  if (!marker.isPhoto && !idStr.startsWith('photo-')) return
+  const photoId = Number(idStr.replace(/^photo-/, ''))
+  if (!photoId || Number.isNaN(photoId)) return
+  const photo = streetPhotos.value.find((p) => p.id === photoId)
+  if (!photo) return
+  focusPhoto({
+    id: photo.id,
+    name: '市民街拍',
+    distance: formatFacilityDistanceM(photo.distanceM ?? 0),
+    distanceM: photo.distanceM,
+    lat: photo.lat,
+    lng: photo.lng,
+    address: photo.address,
+    imageUrl: photo.imageUrl,
+    comfortScore: photo.comfortScore,
+    evaluation: photo.evaluation,
+  })
 }
 
 const navigationQuery = () => ({
@@ -953,13 +646,10 @@ const navigationQuery = () => ({
 })
 
 const goLifeCircle = () => {
-  const q: Record<string, string> = { ...navigationQuery() }
-  if (activeCategory.value !== 'all') q.category = activeCategory.value
-  router.push({ path: '/life-circle', query: q })
+  router.push({ path: '/life-circle', query: navigationQuery() })
 }
 
 const goFeedbackHere = () => {
-  showFacilityPopup.value = false
   router.push({ path: '/feedback', query: navigationQuery() })
 }
 
@@ -969,42 +659,38 @@ onMounted(() => {
   } catch {
     showMapCoach.value = true
   }
+
+  const qLng = parseFloat(String(route.query.lng ?? ''))
+  const qLat = parseFloat(String(route.query.lat ?? ''))
+  if (!Number.isNaN(qLng) && !Number.isNaN(qLat)) {
+    const title = String(route.query.title || '助手定位')
+    setQueryPoint(qLng, qLat, title, '来自孪生助手 · 500 米')
+    return
+  }
   relocate()
 })
 
 onBeforeUnmount(() => {
-  if (moveDebounce) clearTimeout(moveDebounce)
   cancelAnimationFrame(scoreAnimFrame)
 })
 
 const onMapReady = () => {
-  mapReady = true
-  updateMapOverlays()
-  refreshMapSize()
-  if (pendingRelocate) {
-    pendingRelocate = false
-    suppressMoveEnd = true
-    syncMapCenter()
-    setTimeout(() => {
-      suppressMoveEnd = false
-    }, 450)
-  }
+  onMapReadyBase(() => {
+    updateMapOverlays()
+    refreshMapSize()
+  })
 }
 
 const onMapMoveStart = () => {
-  isMapDragging.value = true
+  onMapMoveStartBase()
   updateMapOverlays()
   if (showMapCoach.value) dismissCoach()
 }
 
 const onMapMoveEnd = (center: { lat: number; lng: number }) => {
-  isMapDragging.value = false
-  if (suppressMoveEnd) return
-  if (moveDebounce) clearTimeout(moveDebounce)
-  moveDebounce = setTimeout(() => {
-    const [wgsLng, wgsLat] = gcj02ToWgs84(center.lng, center.lat)
+  onMapMoveEndBase(center, (wgsLng, wgsLat) => {
     setQueryPoint(wgsLng, wgsLat, '地图选点', undefined, false)
-  }, 350)
+  })
 }
 
 const goNearestSample = () => {
@@ -1018,6 +704,19 @@ const goNearestSample = () => {
   showToast('已移至最近有数据的区域')
 }
 
+const goDefaultCenter = () => {
+  goDefaultCenterBase('默认分析区 · 500 米', (lng, lat, options: SetQueryPointOptions) => {
+    setQueryPoint(
+      lng,
+      lat,
+      options.title || '',
+      options.subtitle,
+      options.syncMap !== false,
+      options.picked !== false
+    )
+  })
+}
+
 const navigateToStreet = (street: ComfortStreet) => {
   const [gcjLng, gcjLat] = wgs84ToGcj02(street.lng, street.lat)
   mapCenter.value = [gcjLat, gcjLng]
@@ -1025,38 +724,22 @@ const navigateToStreet = (street: ComfortStreet) => {
 }
 
 const relocate = () => {
-  locationTitle.value = '正在定位…'
-  if (!navigator.geolocation) {
-    showToast('浏览器不支持定位，请拖动地图选点')
-    setQueryPoint(
-      queryLng.value,
-      queryLat.value,
-      '地图选点',
-      '分析范围 · 拖动地图可改位置',
-      true
-    )
-    return
-  }
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      setQueryPoint(
-        position.coords.longitude,
-        position.coords.latitude,
-        '当前位置',
-        '基于 GPS · 500 米范围'
-      )
+  relocateBase(
+    {
+      gpsSubtitle: '基于 GPS · 500 米范围',
+      fallbackSubtitle: '分析范围 · 拖动地图可改位置',
+      failMessage: '定位失败，请拖动地图选择分析位置',
     },
-    () => {
-      showToast('定位失败，请拖动地图选择分析位置')
+    (lng, lat, options) => {
       setQueryPoint(
-        queryLng.value,
-        queryLat.value,
-        '地图选点',
-        '分析范围 · 拖动地图可改位置',
-        true
+        lng,
+        lat,
+        options.title || '地图选点',
+        options.subtitle,
+        options.syncMap !== false,
+        options.picked !== false
       )
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    }
   )
 }
 
@@ -1087,7 +770,6 @@ const applyVitalityData = (res: VitalityAroundRes) => {
   popularityDesc.value = res.popularityDescription || ''
   overallSuggestion.value = res.overallSuggestion || ''
   streetSampleCount.value = res.streetSampleCount ?? 0
-  facilityCount.value = res.facilityCount ?? 0
 
   nearestSampleLng.value = res.nearestSampleLng ?? null
   nearestSampleLat.value = res.nearestSampleLat ?? null
@@ -1102,16 +784,11 @@ const applyVitalityData = (res: VitalityAroundRes) => {
     nearestDistanceText.value = ''
   }
 
-  // 使用后端返回的舒适街道
-  comfortStreets.value = res.comfortStreets || []
-  topStreets.value = (res.comfortStreets || []).map((street) => ({
-    id: street.id,
-    name: street.name,
-    category: 'street',
-    distance: `${Math.round(street.distanceM)}m`,
-    distanceM: street.distanceM,
-    lat: street.lat,
-    lng: street.lng,
+  comfortStreets.value = (res.comfortStreets || []).map((street) => ({
+    ...street,
+    name: street.name?.trim() || '附近街景采样点',
+    vitalityScore: Number(street.vitalityScore ?? 0),
+    greenViewRate: Math.round(Number(street.greenViewRate ?? 0)),
   }))
 }
 
@@ -1121,7 +798,6 @@ const fetchData = async (lng: number, lat: number) => {
   try {
     const [vitRes] = await Promise.all([
       getAroundVitality({ lng, lat }) as Promise<VitalityAroundRes>,
-      fetchMapFacilities(lng, lat, seq),
       fetchStreetPhotos(lng, lat, seq),
     ])
     if (seq !== fetchSeq) return
@@ -1134,10 +810,8 @@ const fetchData = async (lng: number, lat: number) => {
     greenViewDesc.value = ''
     popularityDesc.value = ''
     overallSuggestion.value = ''
-    topStreets.value = []
-    mapFacilities.value = []
+    comfortStreets.value = []
     streetPhotos.value = []
-    facilityCount.value = 0
     streetSampleCount.value = 0
     nearestDistanceText.value = ''
     nearestSampleLng.value = null
@@ -1177,34 +851,9 @@ const fetchStreetPhotos = async (lng: number, lat: number, seq: number) => {
     streetPhotos.value = photos
     updateMapOverlays()
   } catch {
+    // 附属图层失败不打断主分析
     if (seq !== fetchSeq) return
     streetPhotos.value = []
-    updateMapOverlays()
-  }
-}
-
-const fetchMapFacilities = async (lng: number, lat: number, seq: number) => {
-  try {
-    const res = (await getAroundFacilities({ lng, lat, type: '' })) as {
-      facilities?: Array<{
-        id: number
-        name: string
-        lng: number
-        lat: number
-        distance: number
-        categoryLabel: string
-        address?: string
-      }>
-    }
-    if (seq !== fetchSeq) return
-    mapFacilities.value = (res.facilities || [])
-      .filter((f) => f.distance <= QUERY_RADIUS_M)
-      .sort((a, b) => a.distance - b.distance)
-      .slice(0, 24)
-    updateMapOverlays()
-  } catch {
-    if (seq !== fetchSeq) return
-    mapFacilities.value = []
     updateMapOverlays()
   }
 }
@@ -1395,118 +1044,6 @@ const fetchMapFacilities = async (lng: number, lat: number, seq: number) => {
   display: none;
 }
 
-.panel-drag {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 10px 0 8px;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-}
-
-.panel-drag:active {
-  cursor: grabbing;
-}
-
-.drag-bar {
-  width: 40px;
-  height: 4px;
-  background: #dcdee0;
-  border-radius: 2px;
-}
-
-.snap-dots {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.snap-dot {
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: #ebedf0;
-  cursor: pointer;
-  transition: background 0.2s, transform 0.2s;
-}
-
-.snap-dot.active {
-  background: #1989fa;
-  transform: scale(1.25);
-}
-
-.drag-hint-text {
-  font-size: 10px;
-  color: #c8c9cc;
-  margin-top: 4px;
-}
-
-.category-float {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 8px;
-  z-index: 458;
-  padding: 0 10px;
-  pointer-events: none;
-}
-
-.category-scroll {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 4px 2px;
-  pointer-events: auto;
-  scrollbar-width: none;
-}
-
-.category-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.cat-chip {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 20px;
-  font-size: 12px;
-  color: #323233;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 2px 14px rgba(15, 40, 90, 0.1);
-}
-
-.cat-chip.active {
-  color: #fff;
-  background: linear-gradient(90deg, #1989fa, #3aa1ff);
-  font-weight: 600;
-}
-
-.chip-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(0, 0, 0, 0.08);
-}
-
-.cat-chip.active .chip-dot {
-  border-color: #fff;
-}
-
-.chip-count {
-  font-size: 10px;
-  opacity: 0.85;
-  min-width: 14px;
-  text-align: center;
-}
-
 .hero-skeleton {
   padding: 12px;
   margin-bottom: 12px;
@@ -1554,149 +1091,8 @@ const fetchMapFacilities = async (lng: number, lat: number, seq: number) => {
   flex-shrink: 0;
 }
 
-.panel-loading,
-.empty-block {
+.panel-loading {
   padding: 24px 0;
-}
-
-.empty-tip {
-  font-size: 13px;
-  color: #969799;
-  line-height: 1.55;
-  margin: 0 0 14px;
-  text-align: center;
-}
-
-.hero-block {
-  display: flex;
-  gap: 14px;
-  padding: 14px;
-  margin-bottom: 12px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #ecf5ff 0%, #f8fbff 100%);
-}
-
-.hero-block.level-high {
-  background: linear-gradient(135deg, #e8f8ef 0%, #f4fcf7 100%);
-}
-
-.hero-block.level-mid {
-  background: linear-gradient(135deg, #fff7e8 0%, #fffcf5 100%);
-}
-
-.hero-block.level-low {
-  background: linear-gradient(135deg, #f2f3f5 0%, #fafafa 100%);
-}
-
-.score-gauge {
-  position: relative;
-  width: 96px;
-  height: 96px;
-  flex-shrink: 0;
-}
-
-.gauge-svg {
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-}
-
-.gauge-track {
-  fill: none;
-  stroke: rgba(0, 0, 0, 0.06);
-  stroke-width: 8;
-}
-
-.gauge-progress {
-  fill: none;
-  stroke: #1989fa;
-  stroke-width: 8;
-  stroke-linecap: round;
-  stroke-dasharray: 263.89;
-  transition: stroke-dashoffset 0.6s ease;
-}
-
-.hero-block.level-high .gauge-progress {
-  stroke: #07c160;
-}
-
-.hero-block.level-mid .gauge-progress {
-  stroke: #ed6a0c;
-}
-
-.hero-block.level-low .gauge-progress {
-  stroke: #969799;
-}
-
-.gauge-center {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.gauge-num {
-  font-size: 28px;
-  font-weight: 800;
-  line-height: 1;
-  color: #323233;
-}
-
-.gauge-label {
-  font-size: 11px;
-  color: #969799;
-  margin-top: 2px;
-}
-
-.hero-side {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.level-pill {
-  align-self: flex-start;
-  font-size: 12px;
-  font-weight: 600;
-  color: #323233;
-  padding: 3px 10px;
-  background: rgba(255, 255, 255, 0.75);
-  border-radius: 10px;
-}
-
-.green-line {
-  margin: 0;
-  font-size: 13px;
-  color: #07c160;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 500;
-}
-
-.green-bar {
-  height: 4px;
-  background: rgba(7, 193, 96, 0.15);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.green-fill {
-  height: 100%;
-  background: #07c160;
-  border-radius: 2px;
-  transition: width 0.5s ease;
-}
-
-.hero-quote {
-  margin: 4px 0 0;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #646566;
 }
 
 .no-vitality-tip {
@@ -1808,6 +1204,60 @@ const fetchMapFacilities = async (lng: number, lat: number, seq: number) => {
 
 .action-btn:disabled {
   opacity: 0.6;
+}
+
+.life-circle-cta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 14px 14px;
+  border: 1px solid #d6ebff;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f0f7ff, #e8f4ff);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cta-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: #1989fa;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.cta-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cta-text strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1989fa;
+}
+
+.cta-text em {
+  font-style: normal;
+  font-size: 12px;
+  color: #646566;
+  line-height: 1.35;
+}
+
+.cta-arrow {
+  color: #1989fa;
+  font-size: 16px;
+  flex-shrink: 0;
 }
 
 .action-btn .spinning {
@@ -1938,68 +1388,6 @@ const fetchMapFacilities = async (lng: number, lat: number, seq: number) => {
   flex-shrink: 0;
 }
 
-/* Popup */
-.popup-content {
-  padding: 8px 20px 24px;
-  text-align: center;
-}
-
-.popup-handle {
-  width: 36px;
-  height: 4px;
-  background: #dcdee0;
-  border-radius: 2px;
-  margin: 0 auto 16px;
-}
-
-.popup-type-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 22px;
-  margin-bottom: 10px;
-}
-
-.popup-name {
-  font-size: 18px;
-  font-weight: 600;
-  color: #323233;
-  margin: 0 0 10px;
-}
-
-.popup-meta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  font-size: 13px;
-  color: #646566;
-  margin-bottom: 10px;
-}
-
-.popup-address,
-.popup-tip {
-  font-size: 13px;
-  color: #969799;
-  line-height: 1.5;
-  margin: 0 0 16px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 4px;
-  text-align: left;
-}
-
-.popup-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: center;
-}
-
 .comfort-streets-scroll {
   display: flex;
   flex-direction: column;
@@ -2032,7 +1420,6 @@ const fetchMapFacilities = async (lng: number, lat: number, seq: number) => {
   justify-content: center;
   width: 60px;
   height: 60px;
-  background: linear-gradient(135deg, #07c160, #10b981);
   border-radius: 14px;
   color: #fff;
 }

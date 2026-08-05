@@ -30,7 +30,4 @@ public interface VitalityMapper extends BaseMapper<StreetViewPoint> {
             "WHERE MBRContains(ST_GeomFromText(#{bboxWkt}), geom) " +
             "GROUP BY road_id")
     List<VitalityMapDto> selectVitalityFromView(@Param("bboxWkt") String bboxWkt);
-
-    @Update("UPDATE street_view_points SET vitality_score = #{score}, processed_at = NOW() WHERE id = #{id}")
-    int updateVitalityScore(@Param("id") Long id, @Param("score") Float score);
 }

@@ -36,7 +36,7 @@
         <div v-if="imageList.length" class="images">
           <van-image
             v-for="(img, idx) in imageList"
-            :key="idx"
+            :key="img"
             width="88"
             height="88"
             fit="cover"
@@ -52,7 +52,8 @@
           <van-icon name="checked" />
           <h3 class="section-title">处理结果</h3>
         </div>
-        <p class="result-text">{{ feedback.resultDesc || '感谢您的建议，我们已收到并会尽快处理。' }}</p>
+        <p v-if="feedback.resultDesc" class="result-text">{{ feedback.resultDesc }}</p>
+        <p v-else class="result-text muted">暂无处理说明</p>
       </div>
 
       <van-button block round type="primary" class="back-btn" @click="onClickLeft">
@@ -67,9 +68,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showImagePreview } from 'vant'
+import { showImagePreview, showToast } from 'vant'
 import { getFeedbackDetail } from '@/api'
 import { resolveMediaUrl } from '@/utils/mediaUrl'
+import { feedbackTagType, formatDateTimeShort } from '@/utils/feedbackDisplay'
 
 interface FeedbackDetail {
   id: number
@@ -104,12 +106,7 @@ const isProcessed = computed(() => {
   return s === '已处理' || s === '已关闭' || s === 'reviewed' || s === 'closed'
 })
 
-const tagType = computed(() => {
-  const t = feedback.value?.type
-  if (t === '点赞') return 'success'
-  if (t === '投诉') return 'danger'
-  return 'primary'
-})
+const tagType = computed(() => feedbackTagType(feedback.value?.type || ''))
 
 const statusBannerClass = computed(() => {
   const s = feedback.value?.status
@@ -132,10 +129,7 @@ const statusTip = computed(() => {
   return '工作人员正在跟进中'
 })
 
-const formatTime = (time?: string) => {
-  if (!time) return ''
-  return time.replace('T', ' ').slice(0, 16)
-}
+const formatTime = formatDateTimeShort
 
 const previewImage = (startPosition: number) => {
   showImagePreview({
@@ -158,6 +152,7 @@ const fetchDetail = async () => {
     }
   } catch {
     feedback.value = null
+    showToast('反馈详情加载失败')
   } finally {
     loading.value = false
   }
@@ -301,6 +296,10 @@ const onClickLeft = () => {
   font-size: 14px;
   color: #646566;
   line-height: 1.6;
+}
+
+.result-text.muted {
+  color: #969799;
 }
 
 .back-btn {

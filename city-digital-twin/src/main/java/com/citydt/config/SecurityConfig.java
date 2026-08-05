@@ -34,6 +34,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/public/geocode/**").permitAll()
                 .requestMatchers("/api/public/health").permitAll()
                 .requestMatchers("/api/public/photos/nearby").permitAll()
+                // 文生图成本较高，需登录；对话允许游客（另有更严游客限流）
+                .requestMatchers("/api/public/ai/image/**").authenticated()
                 .requestMatchers("/api/public/ai/**").permitAll()
                 .requestMatchers("/api/public/**").authenticated()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")

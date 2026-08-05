@@ -30,6 +30,12 @@ export const clearAuth = () => {
   localStorage.removeItem(AUTH_TOKEN_KEY)
   localStorage.removeItem(USER_ID_KEY)
   localStorage.removeItem(USER_NICKNAME_KEY)
+  // 退出时清助手本地对话，避免共享设备串号
+  try {
+    localStorage.removeItem('ai_chat_v1')
+  } catch {
+    /* ignore */
+  }
 }
 
 export const hasAuthToken = (): boolean => {

@@ -20,7 +20,7 @@
             </div>
             <div class="stat-trend" v-if="item.trend">
               <span :class="['trend-tag', item.trend > 0 ? 'up' : 'down']">
-                <el-icon><component :is="item.trend > 0 ? 'CaretTop' : 'CaretBottom'" /></el-icon>
+                <el-icon><component :is="item.trend > 0 ? CaretTop : CaretBottom" /></el-icon>
                 {{ Math.abs(item.trend) }}%
               </span>
             </div>
@@ -228,8 +228,8 @@
         :total="total"
         :page-sizes="[10, 20, 50, 100]"
         layout="prev, pager, next, sizes"
-        prev-icon="ArrowLeft"
-        next-icon="ArrowRight"
+        :prev-icon="ArrowLeft"
+        :next-icon="ArrowRight"
         @size-change="handleSizeChange"
         @current-change="handleCurrentChange"
       />

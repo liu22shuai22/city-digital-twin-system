@@ -16,4 +16,11 @@ public interface UserMapper extends BaseMapper<User> {
     @Select("SELECT id, username, password, nickname, phone, avatar_url AS avatarUrl, role, status, " +
             "created_at AS createdAt, updated_at AS updatedAt FROM users WHERE id = #{id} LIMIT 1")
     User selectById(@Param("id") Long id);
+
+    @Select("SELECT COUNT(*) + 1 FROM users u " +
+            "WHERE u.role = 'citizen' AND (" +
+            "  (SELECT COUNT(*) FROM scenario_votes WHERE user_id = u.id) + " +
+            "  (SELECT COUNT(*) FROM public_feedback WHERE user_id = u.id)" +
+            ") > #{activityScore}")
+    int countUsersWithHigherActivity(@Param("activityScore") int activityScore);
 }

@@ -1,0 +1,10 @@
+# 本地私密配置（勿提交到 Git）
+# 用法：复制本文件为 application-local.yml，填入你的硅基流动 API Key 后重启后端
+# 获取 Key：https://cloud.siliconflow.cn/account/ak
+
+app:
+  ai:
+    api-key: sk-在这里填入你的硅基流动API密钥
+    # 可选：关闭深度思考可更快更省
+    # thinking-enabled: false
+    # reasoning-effort: high   # high | max

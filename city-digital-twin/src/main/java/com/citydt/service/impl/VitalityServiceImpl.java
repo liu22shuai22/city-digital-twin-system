@@ -8,6 +8,7 @@ import com.citydt.model.dto.VitalityMapDto;
 import com.citydt.model.dto.VitalityWeightConfig;
 import com.citydt.model.entity.StreetViewPoint;
 import com.citydt.service.VitalityService;
+import com.citydt.util.VitalityScoreNormalizer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 @Service
 public class VitalityServiceImpl implements VitalityService {
@@ -68,8 +71,18 @@ public class VitalityServiceImpl implements VitalityService {
     public List<StreetViewPointDto> getVitalityByBbox(String bboxWkt) {
         List<StreetViewPointDto> points = vitalityMapper.selectByBbox(bboxWkt);
 
+        List<Float> existingScores = points.stream()
+                .map(StreetViewPointDto::getVitalityScore)
+                .filter(Objects::nonNull)
+                .filter(s -> s > 0)
+                .collect(Collectors.toList());
+        boolean legacyScale = VitalityScoreNormalizer.isLegacyUnitScale(existingScores);
+
         VitalityWeightConfig weights = getWeightConfig();
         if (!weights.isValid()) {
+            if (legacyScale) {
+                persistNormalizedScores(points, true);
+            }
             return points;
         }
 
@@ -82,13 +95,22 @@ public class VitalityServiceImpl implements VitalityService {
 
         List<StreetViewPoint> toUpdate = new ArrayList<>();
         for (StreetViewPointDto point : points) {
-            if (point.getVitalityScore() == null || point.getVitalityScore() == 0) {
+            Float current = point.getVitalityScore();
+            if (current == null || current == 0) {
                 double vitality = calculateVitality(point, w1, w2, w3, w4, w5);
                 point.setVitalityScore((float) vitality);
 
                 StreetViewPoint entity = new StreetViewPoint();
                 entity.setId(point.getId());
                 entity.setVitalityScore((float) vitality);
+                entity.setProcessedAt(LocalDateTime.now());
+                toUpdate.add(entity);
+            } else if (legacyScale) {
+                float normalized = (float) VitalityScoreNormalizer.toHundredScale(current, true);
+                point.setVitalityScore(normalized);
+                StreetViewPoint entity = new StreetViewPoint();
+                entity.setId(point.getId());
+                entity.setVitalityScore(normalized);
                 entity.setProcessedAt(LocalDateTime.now());
                 toUpdate.add(entity);
             }
@@ -99,6 +121,26 @@ public class VitalityServiceImpl implements VitalityService {
         }
 
         return points;
+    }
+
+    private void persistNormalizedScores(List<StreetViewPointDto> points, boolean legacyScale) {
+        List<StreetViewPoint> toUpdate = new ArrayList<>();
+        for (StreetViewPointDto point : points) {
+            if (point.getVitalityScore() == null) {
+                continue;
+            }
+            float normalized = (float) VitalityScoreNormalizer.toHundredScale(
+                    point.getVitalityScore(), legacyScale);
+            point.setVitalityScore(normalized);
+            StreetViewPoint entity = new StreetViewPoint();
+            entity.setId(point.getId());
+            entity.setVitalityScore(normalized);
+            entity.setProcessedAt(LocalDateTime.now());
+            toUpdate.add(entity);
+        }
+        if (!toUpdate.isEmpty()) {
+            Db.updateBatchById(toUpdate);
+        }
     }
 
     private double calculateVitality(StreetViewPointDto point, double w1, double w2, double w3, double w4, double w5) {

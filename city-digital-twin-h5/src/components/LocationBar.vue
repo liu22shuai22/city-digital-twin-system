@@ -58,8 +58,6 @@ const props = defineProps<{
   dragging?: boolean
   rangeBadge?: string
   stats?: string
-  /** @deprecated 保留兼容，已不再影响布局 */
-  compact?: boolean
 }>()
 
 defineEmits<{
@@ -155,15 +153,6 @@ const metaLine = computed(() => {
 .loc-card.is-dragging {
   border-color: rgba(255, 151, 106, 0.4);
   box-shadow: 0 8px 32px rgba(255, 120, 60, 0.16);
-}
-
-.loc-card.is-demo .loc-accent {
-  background: linear-gradient(90deg, #ff976a, #ffd21e);
-}
-
-.loc-card.is-demo .loc-icon-wrap {
-  background: linear-gradient(150deg, #ff8f4d, #ffb84d);
-  box-shadow: 0 4px 14px rgba(255, 151, 106, 0.32);
 }
 
 .loc-accent {
@@ -264,11 +253,6 @@ const metaLine = computed(() => {
   background: #ecf5ff;
 }
 
-.meta-demo .meta-badge {
-  color: #d48806;
-  background: #fff7e6;
-}
-
 .meta-text {
   flex: 1;
   min-width: 0;
@@ -293,10 +277,6 @@ const metaLine = computed(() => {
 
 .meta-loc .meta-text {
   color: #969799;
-}
-
-.meta-demo .meta-text {
-  color: #b88230;
 }
 
 .loc-actions {

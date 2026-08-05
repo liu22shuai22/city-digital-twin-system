@@ -35,6 +35,8 @@ public class AiSystemPromptBuilder {
             4. 用户说「投诉/提建议/帮我投赞成」时：先拟稿（propose_*），再口头说明「请点下方确认」。
             5. 若设施查询为空：说明可能是业务库未收录（底图有≠库里有），可列其他类型或建议换点，不要只让用户干拖地图。
             6. 只回答最后一个问题；分点用「·」；不要 Markdown 标题或代码块。
+            7. 若下方已有【当前位置上下文】（含经纬度），禁止再向用户索要位置，禁止说「默认坐标」「请确认位置」「方便告诉我您在哪」；必须直接使用该坐标回答或调用工具。
+            8. 若预取/工具结果显示「暂无活力分析数据」，如实说明，并建议在附近页拖动地图到有街景采样的区域；不要把「无数据」说成「没有定位」。
             """;
 
     private final AiAgentToolExecutor agentTools;
@@ -80,23 +82,19 @@ public class AiSystemPromptBuilder {
             if (location.getAddress() != null && !location.getAddress().isBlank()) {
                 sb.append("\n· 地址：").append(location.getAddress());
             }
-            sb.append("\n以下数据已实时查询，回答位置相关问题时请直接引用，勿编造：");
+            sb.append("\n· 说明：以上坐标来自用户附近/生活圈地图的当前查询点，已定位成功，无需再确认。");
+            sb.append("\n需要活力/设施明细时请调用工具查询，勿编造。");
+            // 仅轻量预取活力（限时），避免每次对话卡住 3 路查询拖慢首包
             String prefetchId = "prefetch-" + UUID.randomUUID();
             sessionStore.begin(prefetchId, location);
             try {
                 CompletableFuture<String> vitalityF = CompletableFuture.supplyAsync(
                         () -> agentTools.getCurrentVitality(null, null, prefetchId));
-                CompletableFuture<String> facilitiesF = CompletableFuture.supplyAsync(
-                        () -> agentTools.getNearbyFacilities(null, null, null, 8, prefetchId));
-                CompletableFuture<String> lifeCircleF = CompletableFuture.supplyAsync(
-                        () -> getLifeCircleSummary(location));
-                CompletableFuture.allOf(vitalityF, facilitiesF, lifeCircleF).join();
-                sb.append("\n").append(vitalityF.get());
-                sb.append("\n").append(facilitiesF.get());
-                sb.append("\n").append(lifeCircleF.get());
+                String vitality = vitalityF.get(1200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                sb.append("\n").append(vitality);
             } catch (Exception e) {
-                log.warn("预取位置上下文失败: {}", e.getMessage());
-                sb.append("\n（实时数据暂不可用，可建议用户移动地图后重试）");
+                log.debug("预取活力跳过: {}", e.getMessage());
+                sb.append("\n（活力预取未就绪，需要时请调用 get_current_vitality）");
             } finally {
                 sessionStore.end(prefetchId);
             }

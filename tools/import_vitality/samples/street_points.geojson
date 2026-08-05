@@ -1,0 +1,135 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5255, 38.8915] },
+      "properties": {
+        "db_id": 91021,
+        "road_id": 91001,
+        "green_ratio": 0.34,
+        "openness": 0.56,
+        "enclosure": 0.38,
+        "poi_mix": 0.48,
+        "sign_density": 0.45
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5268, 38.8908] },
+      "properties": {
+        "db_id": 91022,
+        "road_id": 91001,
+        "green_ratio": 0.31,
+        "openness": 0.53,
+        "enclosure": 0.40,
+        "poi_mix": 0.46,
+        "sign_density": 0.44
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5285, 38.8892] },
+      "properties": {
+        "db_id": 91023,
+        "road_id": 91001,
+        "green_ratio": 0.27,
+        "openness": 0.49,
+        "enclosure": 0.44,
+        "poi_mix": 0.42,
+        "sign_density": 0.41
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5300, 38.8875] },
+      "properties": {
+        "db_id": 91024,
+        "road_id": 91001,
+        "green_ratio": 0.22,
+        "openness": 0.44,
+        "enclosure": 0.50,
+        "poi_mix": 0.36,
+        "sign_density": 0.40
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5312, 38.8865] },
+      "properties": {
+        "db_id": 91025,
+        "road_id": 91001,
+        "green_ratio": 0.25,
+        "openness": 0.47,
+        "enclosure": 0.46,
+        "poi_mix": 0.39,
+        "sign_density": 0.38
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5410, 38.8770] },
+      "properties": {
+        "db_id": 91026,
+        "road_id": 91002,
+        "green_ratio": 0.26,
+        "openness": 0.48,
+        "enclosure": 0.45,
+        "poi_mix": 0.50,
+        "sign_density": 0.52
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5435, 38.8785] },
+      "properties": {
+        "db_id": 91027,
+        "road_id": 91002,
+        "green_ratio": 0.28,
+        "openness": 0.50,
+        "enclosure": 0.43,
+        "poi_mix": 0.52,
+        "sign_density": 0.55
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5460, 38.8800] },
+      "properties": {
+        "db_id": 91028,
+        "road_id": 91002,
+        "green_ratio": 0.29,
+        "openness": 0.51,
+        "enclosure": 0.42,
+        "poi_mix": 0.55,
+        "sign_density": 0.60
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5485, 38.8815] },
+      "properties": {
+        "db_id": 91029,
+        "road_id": 91002,
+        "green_ratio": 0.32,
+        "openness": 0.54,
+        "enclosure": 0.40,
+        "poi_mix": 0.58,
+        "sign_density": 0.62
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5495, 38.8825] },
+      "properties": {
+        "db_id": 91030,
+        "road_id": 91002,
+        "green_ratio": 0.30,
+        "openness": 0.52,
+        "enclosure": 0.41,
+        "poi_mix": 0.54,
+        "sign_density": 0.58
+      }
+    }
+  ]
+}

@@ -95,7 +95,7 @@
                   class="cursor-pointer eye-icon" 
                   @click="passwordVisible = !passwordVisible"
                 >
-                  <component :is="passwordVisible ? 'View' : 'Hide'" />
+                  <component :is="passwordVisible ? View : Hide" />
                 </el-icon>
               </template>
             </el-input>

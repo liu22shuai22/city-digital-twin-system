@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { getUserStats, getScenarios, getMyFeedbacks, getUserProfile } from '@/api'
-import type { ScenarioDto, FeedbackListItemDto, UserProfileDto } from '@/api/types'
+import { getUserStats } from '@/api'
 
 export const useUserStore = defineStore('user', () => {
   const userId = ref<number | null>(null)
@@ -12,23 +11,10 @@ export const useUserStore = defineStore('user', () => {
   const phone = ref<string>('')
   const joinTime = ref<string>('')
 
-  const scenarios = ref<ScenarioDto[]>([])
-  const scenariosLoaded = ref(false)
+  /** 本会话内已投票的方案（跨页同步用，不全量缓存方案列表） */
   const votedScenarioIds = ref<Set<number>>(new Set())
 
-  const myFeedbacks = ref<FeedbackListItemDto[]>([])
-  const feedbacksLoaded = ref(false)
-
-  const profile = ref<UserProfileDto | null>(null)
-  const profileLoaded = ref(false)
-
   const isLoggedIn = computed(() => !!userId.value)
-
-  const voteStats = computed(() => ({
-    total: scenarios.value.length,
-    voted: votedScenarioIds.value.size,
-    pending: scenarios.value.length - votedScenarioIds.value.size,
-  }))
 
   const setUser = (user: {
     userId: number
@@ -56,21 +42,7 @@ export const useUserStore = defineStore('user', () => {
     ranking.value = 0
     phone.value = ''
     joinTime.value = ''
-    scenarios.value = []
-    scenariosLoaded.value = false
     votedScenarioIds.value.clear()
-    myFeedbacks.value = []
-    feedbacksLoaded.value = false
-    profile.value = null
-    profileLoaded.value = false
-  }
-
-  const updatePoints = (delta: number) => {
-    points.value = Math.max(0, points.value + delta)
-  }
-
-  const updateRanking = (rank: number) => {
-    ranking.value = rank
   }
 
   const setVoted = (scenarioId: number) => {
@@ -91,45 +63,6 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  const fetchScenarios = async (force = false) => {
-    if (scenariosLoaded.value && !force) return
-    try {
-      const list = await getScenarios()
-      scenarios.value = list ?? []
-      scenariosLoaded.value = true
-    } catch {
-      scenarios.value = []
-    }
-  }
-
-  const fetchMyFeedbacks = async (force = false) => {
-    if (feedbacksLoaded.value && !force) return
-    try {
-      const list = await getMyFeedbacks()
-      myFeedbacks.value = list ?? []
-      feedbacksLoaded.value = true
-    } catch {
-      myFeedbacks.value = []
-    }
-  }
-
-  const fetchProfile = async (force = false) => {
-    if (profileLoaded.value && !force) return
-    try {
-      const data = await getUserProfile()
-      profile.value = data
-      profileLoaded.value = true
-      if (data) {
-        nickname.value = data.nickname || nickname.value
-        avatar.value = data.avatar || avatar.value
-        phone.value = data.phone || phone.value
-        joinTime.value = data.joinTime || joinTime.value
-      }
-    } catch {
-      profile.value = null
-    }
-  }
-
   return {
     userId,
     nickname,
@@ -138,24 +71,12 @@ export const useUserStore = defineStore('user', () => {
     ranking,
     phone,
     joinTime,
-    scenarios,
-    scenariosLoaded,
     votedScenarioIds,
-    myFeedbacks,
-    feedbacksLoaded,
-    profile,
-    profileLoaded,
     isLoggedIn,
-    voteStats,
     setUser,
     clearUser,
-    updatePoints,
-    updateRanking,
     setVoted,
     hasVoted,
     fetchUserStats,
-    fetchScenarios,
-    fetchMyFeedbacks,
-    fetchProfile,
   }
 })

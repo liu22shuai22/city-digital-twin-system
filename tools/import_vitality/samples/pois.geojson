@@ -1,0 +1,27 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5265, 38.8905] },
+      "properties": {
+        "db_id": 91011,
+        "name": "博远路咖啡店",
+        "category": "restaurant",
+        "sub_category": "咖啡",
+        "address": "甘井子区"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [121.5475, 38.8785] },
+      "properties": {
+        "db_id": 91012,
+        "name": "数码广场便利店",
+        "category": "supermarket",
+        "sub_category": "便利店",
+        "address": "甘井子区"
+      }
+    }
+  ]
+}

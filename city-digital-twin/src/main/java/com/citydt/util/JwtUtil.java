@@ -56,15 +56,6 @@ public class JwtUtil {
         }
     }
 
-    public boolean validateToken(String token) {
-        try {
-            parseUserId(token);
-            return true;
-        } catch (UnauthorizedException ex) {
-            return false;
-        }
-    }
-
     public String extractTokenFromHeader(String authorizationHeader) {
         if (authorizationHeader == null || authorizationHeader.isBlank()) {
             throw new UnauthorizedException("缺少 Authorization 请求头");
