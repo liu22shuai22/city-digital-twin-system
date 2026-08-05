@@ -4,6 +4,7 @@ import com.citydt.constant.AuthConstants;
 import com.citydt.model.dto.*;
 import jakarta.validation.Valid;
 import com.citydt.service.AiChatService;
+import com.citydt.service.AiRateLimiter;
 import com.citydt.service.AuthService;
 import com.citydt.service.CitizenStreetPhotoService;
 import com.citydt.service.FileStorageService;
@@ -12,10 +13,14 @@ import com.citydt.service.ImageGenerationService;
 import com.citydt.service.PublicService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 
 @RestController
@@ -38,6 +43,9 @@ public class PublicController {
     private ImageGenerationService imageGenerationService;
 
     @Autowired
+    private AiRateLimiter aiRateLimiter;
+
+    @Autowired
     private AuthService authService;
 
     @Autowired
@@ -46,15 +54,39 @@ public class PublicController {
     @PostMapping("/ai/chat")
     public AiChatResponseDto aiChat(
             @Valid @RequestBody AiChatRequestDto dto,
-            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId) {
-        return aiChatService.chat(dto, userId);
+            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId,
+            HttpServletRequest request) {
+        // 公开接口忽略客户端传入的 systemPrompt，防止篡改助手人设
+        dto.setSystemPrompt(null);
+        return aiChatService.chat(dto, userId, extractClientIp(request), isAuthenticated());
     }
 
     @PostMapping(value = "/ai/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter aiChatStream(
             @Valid @RequestBody AiChatRequestDto dto,
-            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId) {
-        return aiChatService.streamChat(dto, userId);
+            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId,
+            HttpServletRequest request) {
+        dto.setSystemPrompt(null);
+        return aiChatService.streamChat(dto, userId, extractClientIp(request), isAuthenticated());
+    }
+
+    private static boolean isAuthenticated() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null
+                && auth.isAuthenticated()
+                && !(auth instanceof AnonymousAuthenticationToken);
+    }
+
+    private static String extractClientIp(HttpServletRequest request) {
+        String xff = request.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            return xff.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        return request.getRemoteAddr();
     }
 
     @PostMapping(value = "/upload/feedback-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -72,7 +104,7 @@ public class PublicController {
     }
 
     @GetMapping("/photos/nearby")
-    public List<com.citydt.model.entity.CitizenStreetPhoto> getStreetPhotosNearby(
+    public List<PublicStreetPhotoDto> getStreetPhotosNearby(
             @RequestParam Double minLng,
             @RequestParam Double maxLng,
             @RequestParam Double minLat,
@@ -81,13 +113,13 @@ public class PublicController {
     }
 
     @GetMapping("/photos/my")
-    public List<com.citydt.model.entity.CitizenStreetPhoto> getMyPhotos(
+    public List<PublicStreetPhotoDto> getMyPhotos(
             @RequestAttribute(AuthConstants.REQUEST_USER_ID) Long userId) {
         return citizenStreetPhotoService.getPhotosByUserId(userId);
     }
 
     @GetMapping("/photos/{id}")
-    public com.citydt.model.entity.CitizenStreetPhoto getPhotoById(
+    public PublicStreetPhotoDto getPhotoById(
             @PathVariable Long id,
             @RequestAttribute(AuthConstants.REQUEST_USER_ID) Long userId) {
         return citizenStreetPhotoService.getPhotoById(id, userId);
@@ -115,8 +147,9 @@ public class PublicController {
     }
 
     @GetMapping("/scenarios")
-    public List<PublicScenarioDto> getPublishedScenarios() {
-        return publicService.getPublishedScenarios();
+    public List<PublicScenarioDto> getPublishedScenarios(
+            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId) {
+        return publicService.getPublishedScenarios(userId);
     }
 
     @PostMapping("/vote")
@@ -160,14 +193,21 @@ public class PublicController {
         return publicService.getUserStats(userId);
     }
 
+    @GetMapping("/user/profile")
+    public UserProfileDto getUserProfile(
+            @RequestAttribute(AuthConstants.REQUEST_USER_ID) Long userId) {
+        return authService.getUserProfile(userId);
+    }
+
     @GetMapping("/scenarios/upcoming")
     public List<PublicScenarioDto> getUpcomingScenarios() {
         return publicService.getUpcomingScenarios();
     }
 
     @GetMapping("/scenarios/history")
-    public List<PublicScenarioDto> getHistoryVotes() {
-        return publicService.getHistoryVotes();
+    public List<PublicScenarioDto> getHistoryVotes(
+            @RequestAttribute(AuthConstants.REQUEST_USER_ID) Long userId) {
+        return publicService.getHistoryVotes(userId);
     }
 
     @PutMapping("/user/profile")
@@ -186,7 +226,11 @@ public class PublicController {
 
     @PostMapping("/ai/image/generate")
     public ImageGenerationResultDto generateImage(
-            @Valid @RequestBody ImageGenerationRequestDto dto) {
+            @Valid @RequestBody ImageGenerationRequestDto dto,
+            @RequestAttribute(value = AuthConstants.REQUEST_USER_ID, required = false) Long userId,
+            HttpServletRequest request) {
+        String rateKey = userId != null ? "user:" + userId : "ip:" + extractClientIp(request);
+        aiRateLimiter.checkAndConsumeImage(rateKey);
         return imageGenerationService.generateImage(
                 dto.getPrompt(),
                 dto.getNegativePrompt(),

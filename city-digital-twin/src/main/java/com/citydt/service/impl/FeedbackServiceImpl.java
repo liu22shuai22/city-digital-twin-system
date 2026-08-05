@@ -137,7 +137,7 @@ public class FeedbackServiceImpl implements FeedbackService {
         request.setMessages(messages);
         request.setSystemPrompt(AI_REPLY_SYSTEM_PROMPT);  // 使用管理员助手系统提示词
 
-        AiChatResponseDto response = aiChatService.chat(request, null);
+        AiChatResponseDto response = aiChatService.chat(request, null, "internal:feedback", false);
 
         AiReplyResponseDto result = new AiReplyResponseDto();
         result.setContent(response.getContent());

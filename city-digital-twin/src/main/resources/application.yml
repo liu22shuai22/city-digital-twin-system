@@ -8,6 +8,8 @@ logging:
     org.springframework.security: DEBUG
 
 spring:
+  config:
+    import: optional:classpath:application-local.yml
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://localhost:3306/Urban_twin?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
@@ -66,9 +68,12 @@ app:
     fallback-model: deepseek-ai/DeepSeek-V4-Pro
     max-tokens: 1024
     temperature: 0.6
-    timeout-seconds: 60
+    timeout-seconds: 90
     max-history-messages: 20
     rate-limit-per-minute: 10
+    guest-rate-limit-per-minute: 5
+    image-rate-limit-per-minute: 3
+    max-tool-rounds: 5
     rate-limit-cooldown-seconds: 60
     stream-enabled: true
   street-analysis:

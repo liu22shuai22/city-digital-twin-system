@@ -31,8 +31,17 @@ public class AiProperties {
     /** 单次请求最多携带的历史轮数（user+assistant 各算一条） */
     private int maxHistoryMessages = 20;
 
-    /** 每用户每分钟最大请求次数，0 表示不限制 */
+    /** 已登录用户每分钟最大对话请求次数，0 表示不限制 */
     private int rateLimitPerMinute = 10;
+
+    /** 未登录游客每分钟最大对话请求次数（通常更严），0 表示不限制 */
+    private int guestRateLimitPerMinute = 5;
+
+    /** 文生图每用户每分钟最大次数，0 表示不限制 */
+    private int imageRateLimitPerMinute = 3;
+
+    /** 单次对话允许的最大工具调用轮次，防止连环 tool_calls */
+    private int maxToolRounds = 5;
 
     /** 触发限流时提示的冷却秒数（仅文案，实际按分钟窗口） */
     private int rateLimitCooldownSeconds = 60;

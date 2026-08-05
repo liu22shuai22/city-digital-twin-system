@@ -13,7 +13,9 @@ public class AiChatRequestDto {
     /** 当前 H5 页面路径，用于上下文提示 */
     private String routePath;
 
-    /** 自定义系统提示词（可选，不传则使用默认值） */
+    /**
+     * 自定义系统提示词。仅内部服务调用生效；公开 /ai/chat 接口会忽略该字段。
+     */
     private String systemPrompt;
 
     /** 当前用户位置（可选，用于上下文感知） */

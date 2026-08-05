@@ -8,7 +8,7 @@ public interface PublicService {
 
     FeedbackResultDto submitFeedback(PublicFeedbackDto dto, Long userId);
 
-    List<PublicScenarioDto> getPublishedScenarios();
+    List<PublicScenarioDto> getPublishedScenarios(Long userId);
 
     VoteResultDto submitVote(VoteDto dto, Long userId);
 
@@ -24,5 +24,5 @@ public interface PublicService {
 
     List<PublicScenarioDto> getUpcomingScenarios();
 
-    List<PublicScenarioDto> getHistoryVotes();
+    List<PublicScenarioDto> getHistoryVotes(Long userId);
 }

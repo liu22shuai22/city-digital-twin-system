@@ -2,6 +2,7 @@ package com.citydt.service.impl;
 
 import com.citydt.config.UploadProperties;
 import com.citydt.mapper.CitizenStreetPhotoMapper;
+import com.citydt.model.dto.PublicStreetPhotoDto;
 import com.citydt.model.dto.StreetPhotoUploadResultDto;
 import com.citydt.model.entity.CitizenStreetPhoto;
 import com.citydt.service.CitizenStreetPhotoService;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class CitizenStreetPhotoServiceImpl implements CitizenStreetPhotoService {
@@ -103,7 +105,7 @@ public class CitizenStreetPhotoServiceImpl implements CitizenStreetPhotoService 
     }
 
     @Override
-    public CitizenStreetPhoto getPhotoById(Long photoId, Long userId) {
+    public PublicStreetPhotoDto getPhotoById(Long photoId, Long userId) {
         if (photoId == null || userId == null) {
             throw new IllegalArgumentException("无效的照片 ID");
         }
@@ -111,7 +113,23 @@ public class CitizenStreetPhotoServiceImpl implements CitizenStreetPhotoService 
         if (photo == null) {
             throw new IllegalArgumentException("照片不存在或无权访问");
         }
-        return photo;
+        return toDto(photo);
+    }
+
+    private PublicStreetPhotoDto toDto(CitizenStreetPhoto photo) {
+        PublicStreetPhotoDto dto = new PublicStreetPhotoDto();
+        dto.setId(photo.getId());
+        dto.setLng(photo.getLng());
+        dto.setLat(photo.getLat());
+        dto.setImageUrl(photo.getImageUrl());
+        dto.setGreenRatio(photo.getGreenRatio());
+        dto.setOpenness(photo.getOpenness());
+        dto.setEnclosure(photo.getEnclosure());
+        dto.setComfortScore(photo.getComfortScore());
+        dto.setEvaluation(photo.getEvaluation());
+        dto.setStatus(photo.getStatus());
+        dto.setCreatedAt(photo.getCreatedAt() != null ? photo.getCreatedAt().toString() : "");
+        return dto;
     }
 
     private void validateLocation(Double lng, Double lat) {
@@ -142,12 +160,16 @@ public class CitizenStreetPhotoServiceImpl implements CitizenStreetPhotoService 
     }
 
     @Override
-    public List<CitizenStreetPhoto> getPhotosByBounds(Double minLng, Double maxLng, Double minLat, Double maxLat) {
-        return photoMapper.selectByBounds(minLng, maxLng, minLat, maxLat);
+    public List<PublicStreetPhotoDto> getPhotosByBounds(Double minLng, Double maxLng, Double minLat, Double maxLat) {
+        return photoMapper.selectByBounds(minLng, maxLng, minLat, maxLat).stream()
+                .map(this::toDto)
+                .collect(Collectors.toList());
     }
 
     @Override
-    public List<CitizenStreetPhoto> getPhotosByUserId(Long userId) {
-        return photoMapper.selectByUserId(userId);
+    public List<PublicStreetPhotoDto> getPhotosByUserId(Long userId) {
+        return photoMapper.selectByUserId(userId).stream()
+                .map(this::toDto)
+                .collect(Collectors.toList());
     }
 }

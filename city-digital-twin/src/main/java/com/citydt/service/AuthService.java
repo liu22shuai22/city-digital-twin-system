@@ -6,6 +6,7 @@ import com.citydt.model.dto.LoginResponseDto;
 import com.citydt.model.dto.RegisterRequestDto;
 import com.citydt.model.dto.UpdateProfileRequestDto;
 import com.citydt.model.dto.UserInfoDto;
+import com.citydt.model.dto.UserProfileDto;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface AuthService {
@@ -17,6 +18,8 @@ public interface AuthService {
     LoginResponseDto adminLogin(LoginRequestDto request);
 
     UserInfoDto getCurrentUser(String authorizationHeader);
+
+    UserProfileDto getUserProfile(Long userId);
 
     UserInfoDto updateProfile(Long userId, UpdateProfileRequestDto request);
 

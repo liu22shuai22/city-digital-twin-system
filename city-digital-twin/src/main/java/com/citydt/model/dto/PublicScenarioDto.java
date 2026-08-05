@@ -19,5 +19,7 @@ public class PublicScenarioDto {
     private Boolean isHistory;
     private Integer waitDays;
     private Boolean hasVoted;
+    /** 历史投票中：方案仍在公示投票期内 */
+    private Boolean ongoing;
     private String date;
 }

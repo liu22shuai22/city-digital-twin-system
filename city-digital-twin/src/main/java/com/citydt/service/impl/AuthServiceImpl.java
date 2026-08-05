@@ -11,6 +11,7 @@ import com.citydt.model.dto.UpdateProfileRequestDto;
 import com.citydt.model.dto.UserInfoDto;
 import com.citydt.model.entity.User;
 import com.citydt.model.dto.UploadResultDto;
+import com.citydt.model.dto.UserProfileDto;
 import com.citydt.service.AuthService;
 import com.citydt.service.FileStorageService;
 import com.citydt.service.LogService;
@@ -113,6 +114,20 @@ public class AuthServiceImpl implements AuthService {
             throw new UnauthorizedException("账号已被禁用");
         }
         return toUserInfo(user);
+    }
+
+    @Override
+    public UserProfileDto getUserProfile(Long userId) {
+        User user = requireActiveUser(userId);
+        UserProfileDto dto = new UserProfileDto();
+        dto.setUserId(user.getId());
+        dto.setNickname(user.getNickname());
+        dto.setAvatar(user.getAvatarUrl());
+        dto.setPhone(user.getPhone());
+        if (user.getCreatedAt() != null) {
+            dto.setJoinTime(user.getCreatedAt().toString());
+        }
+        return dto;
     }
 
     @Override

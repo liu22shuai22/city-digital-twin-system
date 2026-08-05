@@ -3,25 +3,33 @@ package com.citydt.service.impl;
 import com.citydt.mapper.PoiMapper;
 import com.citydt.mapper.PublicFeedbackMapper;
 import com.citydt.mapper.ScenarioPublishMapper;
+import com.citydt.mapper.ScenarioStreetviewSnapshotMapper;
 import com.citydt.mapper.ScenarioVoteMapper;
+import com.citydt.mapper.SimulationScenarioMapper;
 import com.citydt.mapper.StreetViewPointMapper;
+import com.citydt.mapper.UserMapper;
 import com.citydt.model.dto.*;
 import com.citydt.model.entity.PublicFeedback;
-import com.citydt.model.entity.ScenarioPublish;
 import com.citydt.model.entity.ScenarioVote;
-import com.citydt.model.entity.StreetViewPoint;
+import com.citydt.model.entity.SimulationScenario;
 import com.citydt.service.PublicService;
+import com.citydt.util.FacilityTypeSupport;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.time.format.DateTimeFormatter;
 
 @Service
 public class PublicServiceImpl implements PublicService {
 
-    private static final double DEFAULT_RADIUS_METERS = 500.0;
     private static final double LIFE_CIRCLE_RADIUS_METERS = 1170.0;
 
     @Autowired
@@ -39,25 +47,37 @@ public class PublicServiceImpl implements PublicService {
     @Autowired
     private ScenarioVoteMapper voteMapper;
 
+    @Autowired
+    private ScenarioStreetviewSnapshotMapper snapshotMapper;
+
+    @Autowired
+    private SimulationScenarioMapper simulationScenarioMapper;
+
+    @Autowired
+    private UserMapper userMapper;
+
+    private static final DateTimeFormatter HISTORY_DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
     @Override
     @Transactional
     public FeedbackResultDto submitFeedback(PublicFeedbackDto dto, Long userId) {
-        String userToken = userId != null ? String.valueOf(userId) : null;
-        int result = feedbackMapper.insertFeedback(
-                userId,
-                userToken,
-                "POINT(" + dto.getLng() + " " + dto.getLat() + ")",
-                dto.getContent(),
-                dto.getCategory(),
-                dto.getAddress(),
-                dto.getImageUrl(),
-                "open");
+        PublicFeedback feedback = new PublicFeedback();
+        feedback.setUserId(userId);
+        feedback.setUserToken(userId != null ? String.valueOf(userId) : null);
+        feedback.setGeom("POINT(" + dto.getLng() + " " + dto.getLat() + ")");
+        feedback.setContent(dto.getContent());
+        feedback.setCategory(dto.getCategory());
+        feedback.setAddress(dto.getAddress());
+        feedback.setImageUrl(dto.getImageUrl());
+        feedback.setStatus("open");
+
+        int result = feedbackMapper.insertFeedback(feedback);
 
         FeedbackResultDto resultDto = new FeedbackResultDto();
         if (result > 0) {
             resultDto.setSuccess(true);
             resultDto.setMessage("感谢您的反馈！");
-            resultDto.setFeedbackId(null);
+            resultDto.setFeedbackId(feedback.getId());
         } else {
             resultDto.setSuccess(false);
             resultDto.setMessage("提交失败，请重试");
@@ -66,24 +86,42 @@ public class PublicServiceImpl implements PublicService {
     }
 
     @Override
-    public List<PublicScenarioDto> getPublishedScenarios() {
-        List<ScenarioPublish> publishes = publishMapper.selectPublishedScenarios();
+    public List<PublicScenarioDto> getPublishedScenarios(Long userId) {
+        List<PublishedScenarioRow> rows = publishMapper.selectPublishedScenarios();
+        if (rows.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        List<Long> scenarioIds = rows.stream()
+                .map(PublishedScenarioRow::getScenarioId)
+                .collect(Collectors.toList());
+
+        Map<Long, ScenarioVoteCountRow> voteCountMap = new HashMap<>();
+        for (ScenarioVoteCountRow countRow : voteMapper.countVotesByScenarioIds(scenarioIds)) {
+            voteCountMap.put(countRow.getScenarioId(), countRow);
+        }
+
+        Set<Long> votedScenarioIds = new HashSet<>();
+        if (userId != null) {
+            votedScenarioIds.addAll(voteMapper.selectVotedScenarioIdsByUser(userId, scenarioIds));
+        }
+
         List<PublicScenarioDto> dtos = new ArrayList<>();
-
-        for (ScenarioPublish publish : publishes) {
+        for (PublishedScenarioRow row : rows) {
             PublicScenarioDto scenarioDto = new PublicScenarioDto();
-            scenarioDto.setId(publish.getScenarioId());
-            String scenarioName = publishMapper.selectScenarioNameById(publish.getScenarioId());
-            scenarioDto.setName(scenarioName);
-            scenarioDto.setDescription(publish.getDescriptionForPublic());
-            scenarioDto.setPublishedAt(publish.getPublishedAt() != null ?
-                    publish.getPublishedAt().toString() : "");
+            scenarioDto.setId(row.getScenarioId());
+            scenarioDto.setName(row.getName());
+            scenarioDto.setDescription(row.getDescriptionForPublic());
+            scenarioDto.setPublishedAt(row.getPublishedAt() != null ?
+                    row.getPublishedAt().toString() : "");
 
-            int agreeCount = voteMapper.countAgreeByScenarioId(publish.getScenarioId());
-            int disagreeCount = voteMapper.countDisagreeByScenarioId(publish.getScenarioId());
+            ScenarioVoteCountRow counts = voteCountMap.get(row.getScenarioId());
+            int agreeCount = counts != null && counts.getAgreeCount() != null ? counts.getAgreeCount() : 0;
+            int disagreeCount = counts != null && counts.getDisagreeCount() != null ? counts.getDisagreeCount() : 0;
             scenarioDto.setTotalVoteCount(agreeCount + disagreeCount);
             scenarioDto.setAgreeCount(agreeCount);
             scenarioDto.setDisagreeCount(disagreeCount);
+            scenarioDto.setHasVoted(userId != null && votedScenarioIds.contains(row.getScenarioId()));
 
             dtos.add(scenarioDto);
         }
@@ -195,31 +233,26 @@ public class PublicServiceImpl implements PublicService {
 
     @Override
     public PublicScenarioDetailDto getScenarioDetail(Long scenarioId, Long userId) {
-        if (publishMapper.existsPublishedScenario(scenarioId) == 0) {
+        PublishedScenarioRow published = publishMapper.selectPublishedByScenarioId(scenarioId);
+        if (published == null) {
             throw new IllegalArgumentException("方案未发布或不存在");
         }
+
         PublicScenarioDetailDto dto = new PublicScenarioDetailDto();
         dto.setId(scenarioId);
-        dto.setName(publishMapper.selectScenarioNameById(scenarioId));
-
-        List<ScenarioPublish> publishes = publishMapper.selectPublishedScenarios();
-        for (ScenarioPublish publish : publishes) {
-            if (publish.getScenarioId().equals(scenarioId)) {
-                dto.setDescription(publish.getDescriptionForPublic());
-                dto.setPublishedAt(publish.getPublishedAt() != null ?
-                        publish.getPublishedAt().toString() : "");
-                break;
-            }
-        }
+        dto.setName(published.getName());
+        dto.setDescription(published.getDescriptionForPublic());
+        dto.setPublishedAt(published.getPublishedAt() != null ?
+                published.getPublishedAt().toString() : "");
 
         int agreeCount = voteMapper.countAgreeByScenarioId(scenarioId);
         int disagreeCount = voteMapper.countDisagreeByScenarioId(scenarioId);
         dto.setAgreeCount(agreeCount);
         dto.setDisagreeCount(disagreeCount);
         dto.setTotalVoteCount(agreeCount + disagreeCount);
-        dto.setHasVoted(voteMapper.existsVoteByUserIdAndScenario(scenarioId, userId) > 0);
-        dto.setBeforeText("绿视率约 15%（改造前基准）");
-        dto.setAfterText("绿视率预计提升至 28%（模拟改造后）");
+        dto.setHasVoted(userId != null && voteMapper.existsVoteByUserIdAndScenario(scenarioId, userId) > 0);
+        dto.setBeforeText(buildBeforeCompareText());
+        dto.setAfterText(buildGreenRatioCompareText(scenarioId, "改造后"));
         return dto;
     }
 
@@ -238,84 +271,95 @@ public class PublicServiceImpl implements PublicService {
     }
 
     private int calculateRanking(int points) {
-        // 简单模拟排名逻辑
-        if (points > 500) return 5;
-        if (points > 300) return 12;
-        if (points > 200) return 28;
-        if (points > 150) return 42;
-        return 99;
+        int activityScore = Math.max(0, points - 100) / 5;
+        int rank = userMapper.countUsersWithHigherActivity(activityScore) + 1;
+        return rank > 0 ? rank : 1;
     }
 
     @Override
     public List<PublicScenarioDto> getUpcomingScenarios() {
-        // 模拟即将开启的方案
+        List<SimulationScenario> scenarios = simulationScenarioMapper.selectUnpublishedScenarios();
         List<PublicScenarioDto> dtos = new ArrayList<>();
-        
-        PublicScenarioDto d1 = new PublicScenarioDto();
-        d1.setId(201L);
-        d1.setName("滨河公园景观提升改造");
-        d1.setDescription("计划在滨河区域增设 2km 健身步道及 3 处亲水平台，打造市民休闲运动新地标。");
-        d1.setIsUpcoming(true);
-        d1.setWaitDays(5);
-        dtos.add(d1);
-
-        PublicScenarioDto d2 = new PublicScenarioDto();
-        d2.setId(202L);
-        d2.setName("城市数字大脑·交通优化工程");
-        d2.setDescription("引入 AI 智能信号灯控制系统，优化中心城区 15 个主要路口的通行效率。");
-        d2.setIsUpcoming(true);
-        d2.setWaitDays(12);
-        dtos.add(d2);
-
+        for (SimulationScenario scenario : scenarios) {
+            PublicScenarioDto dto = new PublicScenarioDto();
+            dto.setId(scenario.getId());
+            dto.setName(scenario.getName());
+            dto.setDescription(scenario.getDescription());
+            dto.setIsUpcoming(true);
+            dto.setWaitDays(0);
+            dtos.add(dto);
+        }
         return dtos;
     }
 
     @Override
-    public List<PublicScenarioDto> getHistoryVotes() {
-        // 模拟历史投票数据
+    public List<PublicScenarioDto> getHistoryVotes(Long userId) {
+        if (userId == null) {
+            return new ArrayList<>();
+        }
+        List<UserScenarioVoteRow> rows = voteMapper.selectVoteHistoryByUserId(userId);
+        if (rows.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        List<Long> scenarioIds = rows.stream()
+                .map(UserScenarioVoteRow::getScenarioId)
+                .collect(Collectors.toList());
+        Set<Long> publishedScenarioIds = new HashSet<>(publishMapper.selectPublishedScenarioIds(scenarioIds));
+
         List<PublicScenarioDto> dtos = new ArrayList<>();
-
-        PublicScenarioDto d1 = new PublicScenarioDto();
-        d1.setId(101L);
-        d1.setName("凌水路步行空间提升(一期)");
-        d1.setAgreeCount(850);
-        d1.setDisagreeCount(150);
-        d1.setTotalVoteCount(1000);
-        d1.setIsHistory(true);
-        d1.setDate("2026-05-15");
-        dtos.add(d1);
-
-        PublicScenarioDto d2 = new PublicScenarioDto();
-        d2.setId(102L);
-        d2.setName("软件园夜间照明改造");
-        d2.setAgreeCount(780);
-        d2.setDisagreeCount(220);
-        d2.setTotalVoteCount(1000);
-        d2.setIsHistory(true);
-        d2.setDate("2026-05-02");
-        dtos.add(d2);
-
-        PublicScenarioDto d3 = new PublicScenarioDto();
-        d3.setId(103L);
-        d3.setName("软件园北路路灯加装");
-        d3.setAgreeCount(320);
-        d3.setDisagreeCount(680);
-        d3.setTotalVoteCount(1000);
-        d3.setIsHistory(true);
-        d3.setDate("2026-04-20");
-        dtos.add(d3);
-
+        for (UserScenarioVoteRow row : rows) {
+            PublicScenarioDto dto = new PublicScenarioDto();
+            dto.setId(row.getScenarioId());
+            dto.setName(row.getScenarioName());
+            int agree = row.getAgreeCount() != null ? row.getAgreeCount() : 0;
+            int disagree = row.getDisagreeCount() != null ? row.getDisagreeCount() : 0;
+            dto.setAgreeCount(agree);
+            dto.setDisagreeCount(disagree);
+            dto.setTotalVoteCount(agree + disagree);
+            boolean ongoing = publishedScenarioIds.contains(row.getScenarioId());
+            dto.setOngoing(ongoing);
+            dto.setIsHistory(!ongoing);
+            if (row.getVotedAt() != null) {
+                dto.setDate(row.getVotedAt().format(HISTORY_DATE_FMT));
+            }
+            dtos.add(dto);
+        }
         return dtos;
     }
 
-    private String mapFacilityCategory(String category) {
-        if (category == null || category.isBlank() || "all".equalsIgnoreCase(category)) {
+    private Long resolveBaselineScenarioId() {
+        Long baselineId = simulationScenarioMapper.selectBaselineScenarioId();
+        return baselineId != null ? baselineId : null;
+    }
+
+    private String buildBeforeCompareText() {
+        String fromBaseline = buildGreenRatioCompareText(resolveBaselineScenarioId(), "改造前");
+        if (fromBaseline != null) {
+            return fromBaseline;
+        }
+        Float avg = streetViewPointMapper.avgGreenRatio();
+        if (avg == null || avg <= 0) {
             return null;
         }
-        if ("bus".equalsIgnoreCase(category)) {
-            return "bus_stop";
+        int pct = Math.round(avg * 100);
+        return "绿视率约 " + pct + "%（改造前）";
+    }
+
+    private String buildGreenRatioCompareText(Long scenarioId, String phaseLabel) {
+        if (scenarioId == null) {
+            return null;
         }
-        return category.trim().toLowerCase();
+        Float avg = snapshotMapper.avgGreenRatioByScenarioId(scenarioId);
+        if (avg == null || avg <= 0) {
+            return null;
+        }
+        int pct = Math.round(avg * 100);
+        return "绿视率约 " + pct + "%（" + phaseLabel + "）";
+    }
+
+    private String mapFacilityCategory(String category) {
+        return FacilityTypeSupport.normalizeCategoryFilter(category);
     }
 
     private String mapFeedbackCategory(String category) {

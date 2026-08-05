@@ -1,7 +1,7 @@
 package com.citydt.service;
 
+import com.citydt.model.dto.PublicStreetPhotoDto;
 import com.citydt.model.dto.StreetPhotoUploadResultDto;
-import com.citydt.model.entity.CitizenStreetPhoto;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -9,9 +9,9 @@ import java.util.List;
 public interface CitizenStreetPhotoService {
     StreetPhotoUploadResultDto uploadAndAnalyzePhoto(MultipartFile file, Long userId, Double lng, Double lat);
 
-    CitizenStreetPhoto getPhotoById(Long photoId, Long userId);
-    
-    List<CitizenStreetPhoto> getPhotosByBounds(Double minLng, Double maxLng, Double minLat, Double maxLat);
-    
-    List<CitizenStreetPhoto> getPhotosByUserId(Long userId);
+    PublicStreetPhotoDto getPhotoById(Long photoId, Long userId);
+
+    List<PublicStreetPhotoDto> getPhotosByBounds(Double minLng, Double maxLng, Double minLat, Double maxLat);
+
+    List<PublicStreetPhotoDto> getPhotosByUserId(Long userId);
 }

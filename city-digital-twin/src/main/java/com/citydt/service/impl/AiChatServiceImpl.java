@@ -5,133 +5,126 @@ import com.citydt.exception.AiNotConfiguredException;
 import com.citydt.model.dto.AiChatMessageDto;
 import com.citydt.model.dto.AiChatRequestDto;
 import com.citydt.model.dto.AiChatResponseDto;
-import com.citydt.model.dto.LifeCircleDto;
-import com.citydt.model.dto.NearbyFacilityDto;
-import com.citydt.model.dto.VitalityAroundDto;
-import com.citydt.model.dto.VitalityMapDto;
 import com.citydt.service.AiChatService;
 import com.citydt.service.AiRateLimiter;
-import com.citydt.service.PublicService;
-import com.citydt.service.RoadVitalityService;
-import com.citydt.service.VitalityService;
+import com.citydt.service.ai.AgentMemoryStore;
+import com.citydt.service.ai.AgentSessionStore;
+import com.citydt.service.ai.AiSystemPromptBuilder;
+import com.citydt.service.ai.CitizenAssistant;
+import com.citydt.service.ai.CitizenAssistantFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+/**
+ * 市民 AI 对话 Facade：限流 + LangChain4j Agent + 兼容现有 H5 SSE 协议。
+ */
 @Service
 public class AiChatServiceImpl implements AiChatService {
 
     private static final Logger log = LoggerFactory.getLogger(AiChatServiceImpl.class);
 
-    private static final String SYSTEM_PROMPT = """
-            你是「城市数字孪生」H5 应用里的市民助手，用简体中文、口语化但专业地回答。
-
-            【应用能力】
-            · 附近：拖动地图选点，500 米分析圈；展示活力分（绿视率约 30% + 街景活力约 70%）、绿视率、周边设施；可跳转生活圈或在此位置提建议。
-            · 生活圈：以查询中心为圆心约 1.17 公里（约 15 分钟步行）；可筛选医院、学校、公园等；点击设施看详情、可设为新的查询中心。
-            · 提建议：地图标记位置、逆地理地址、分类（建议/点赞/投诉）、说明与拍照；在「我的」-「我的反馈」看进度。
-            · 我的：参与投票（赞同/反对）、查看反馈与账号信息。
-            · 无街景数据时：可提示距最近采样距离，并支持「前往最近有数据的区域」；定位钮回到 GPS。
-
-            【回答规则】
-            · 只回答用户的最后一个问题，不要重复回答历史问题。
-            · 当用户询问应用功能问题时，详细解答并提供操作指引。
-            · 当用户询问其他话题时，友好地正常回答，不要拒绝。
-            · 回答尽量简洁明了，需要分点时用「·」开头列表，不要输出 Markdown 标题或代码块。
-            · 如果用户询问当前位置相关问题（活力、设施等），优先调用工具获取实时数据。
-            · 如果工具返回该位置无数据，请友好告知用户，并建议移动地图到有数据的区域。
-            """;
-
     private final AiProperties aiProperties;
     private final AiRateLimiter aiRateLimiter;
-    private final VitalityService vitalityService;
-    private final RoadVitalityService roadVitalityService;
-    private final PublicService publicService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    private final HttpClient httpClient;
+    private final AiSystemPromptBuilder systemPromptBuilder;
+    private final CitizenAssistantFactory assistantFactory;
+    private final AgentMemoryStore memoryStore;
+    private final AgentSessionStore sessionStore;
+    private final ObjectMapper objectMapper;
 
-    public AiChatServiceImpl(AiProperties aiProperties, AiRateLimiter aiRateLimiter, VitalityService vitalityService, RoadVitalityService roadVitalityService, PublicService publicService) {
+    public AiChatServiceImpl(
+            AiProperties aiProperties,
+            AiRateLimiter aiRateLimiter,
+            AiSystemPromptBuilder systemPromptBuilder,
+            CitizenAssistantFactory assistantFactory,
+            AgentMemoryStore memoryStore,
+            AgentSessionStore sessionStore,
+            ObjectMapper objectMapper) {
         this.aiProperties = aiProperties;
         this.aiRateLimiter = aiRateLimiter;
-        this.vitalityService = vitalityService;
-        this.roadVitalityService = roadVitalityService;
-        this.publicService = publicService;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
+        this.systemPromptBuilder = systemPromptBuilder;
+        this.assistantFactory = assistantFactory;
+        this.memoryStore = memoryStore;
+        this.sessionStore = sessionStore;
+        this.objectMapper = objectMapper;
     }
 
     @Override
-    public AiChatResponseDto chat(AiChatRequestDto request, Long userId) {
-        String apiKey = prepareRequest(userId);
+    public AiChatResponseDto chat(AiChatRequestDto request, Long userId, String clientIp, boolean authenticated) {
+        prepareRequest(userId, clientIp, authenticated);
+        boolean allowCustomSystem = isInternalCaller(clientIp);
         String primary = aiProperties.getModel();
         String fallback = aiProperties.getFallbackModel();
 
         try {
-            return invokeChat(apiKey, request, primary, false);
-        } catch (IllegalArgumentException first) {
+            return invokeChat(request, primary, allowCustomSystem);
+        } catch (RuntimeException first) {
             if (fallback == null || fallback.isBlank() || fallback.equals(primary)) {
-                throw first;
+                throw wrapModelError(first);
             }
             log.warn("AI primary model failed ({}), retry with fallback: {} — {}",
                     primary, fallback, first.getMessage());
             try {
-                AiChatResponseDto dto = invokeChat(apiKey, request, fallback, false);
+                AiChatResponseDto dto = invokeChat(request, fallback, allowCustomSystem);
                 dto.setModel(fallback + " (备用)");
                 return dto;
-            } catch (IllegalArgumentException second) {
+            } catch (RuntimeException second) {
                 throw new IllegalArgumentException(
-                        "模型服务异常：" + first.getMessage() + "；备用模型也失败：" + second.getMessage());
+                        "模型服务异常：" + rootMessage(first) + "；备用模型也失败：" + rootMessage(second));
             }
         }
     }
 
     @Override
-    public SseEmitter streamChat(AiChatRequestDto request, Long userId) {
+    public SseEmitter streamChat(AiChatRequestDto request, Long userId, String clientIp, boolean authenticated) {
         if (!aiProperties.isStreamEnabled()) {
             throw new IllegalArgumentException("AI 流式输出已关闭，请使用非流式接口");
         }
-        String apiKey = prepareRequest(userId);
-        ObjectNode body = buildRequestBody(request, aiProperties.getModel(), true);
+        prepareRequest(userId, clientIp, authenticated);
 
-        long timeoutMs = aiProperties.getTimeoutSeconds() * 1000L + 5000L;
+        long timeoutMs = aiProperties.getTimeoutSeconds() * 1000L + 15_000L;
         SseEmitter emitter = new SseEmitter(timeoutMs);
+        String primary = aiProperties.getModel();
         String fallback = aiProperties.getFallbackModel();
 
         CompletableFuture.runAsync(() -> {
+            AtomicBoolean progressed = new AtomicBoolean(false);
             try {
-                runStream(apiKey, body, emitter, aiProperties.getModel());
+                runAgentStream(request, emitter, primary, progressed);
             } catch (Exception e) {
-                String msg = e.getMessage() != null ? e.getMessage() : "流式输出失败";
-                if (fallback != null && !fallback.isBlank()
-                        && !fallback.equals(aiProperties.getModel())
-                        && (msg.contains("模型服务异常") || msg.contains("内容为空"))) {
-                    log.warn("AI stream primary failed, retry fallback {}", fallback);
+                String msg = rootMessage(e);
+                // 已推过工具/回答时不再整段换模型重跑，避免 SSE 半截内容错乱
+                if (!progressed.get()
+                        && fallback != null && !fallback.isBlank()
+                        && !fallback.equals(primary)
+                        && shouldRetryFallback(msg)) {
+                    log.warn("AI agent primary failed, retry fallback {}", fallback);
                     try {
-                        ObjectNode fbBody = buildRequestBody(request, fallback, true);
-                        runStream(apiKey, fbBody, emitter, fallback);
+                        runAgentStream(request, emitter, fallback, new AtomicBoolean(false));
                         return;
                     } catch (Exception e2) {
-                        msg = e2.getMessage() != null ? e2.getMessage() : msg;
+                        msg = rootMessage(e2);
                     }
                 }
                 sendStreamError(emitter, msg);
@@ -143,219 +136,322 @@ public class AiChatServiceImpl implements AiChatService {
         return emitter;
     }
 
-    private AiChatResponseDto invokeChat(String apiKey, AiChatRequestDto request, String model, boolean stream) {
+    private AiChatResponseDto invokeChat(AiChatRequestDto request, String model, boolean allowCustomSystem) {
+        if (allowCustomSystem && request.getSystemPrompt() != null && !request.getSystemPrompt().isBlank()) {
+            return invokePlainChat(request, model);
+        }
+        return invokeAgentChat(request, model);
+    }
+
+    /** 管理端拟稿等：无工具，自定义 system */
+    private AiChatResponseDto invokePlainChat(AiChatRequestDto request, String model) {
+        List<AiChatMessageDto> history = trimHistory(request.getMessages());
+        ensureHasUserMessage(history);
+        String lastUser = lastUserContent(history);
+
+        ChatModel chatModel = assistantFactory.chatModel(model);
+        ChatResponse response = chatModel.chat(
+                SystemMessage.from(request.getSystemPrompt().trim()),
+                UserMessage.from(lastUser));
+
+        String text = response.aiMessage() != null ? response.aiMessage().text() : null;
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException("模型返回内容为空，请检查 app.ai.model 是否在硅基流动可用");
+        }
+        AiChatResponseDto dto = new AiChatResponseDto();
+        dto.setContent(text.trim());
+        dto.setModel(response.modelName() != null ? response.modelName() : model);
+        return dto;
+    }
+
+    private AiChatResponseDto invokeAgentChat(AiChatRequestDto request, String model) {
+        String memoryId = UUID.randomUUID().toString();
+        sessionStore.begin(memoryId, request.getCurrentLocation());
         try {
-            ObjectNode body = buildRequestBody(request, model, stream);
-            HttpResponse<String> response = sendJsonRequest(apiKey, body);
-            if (response.statusCode() != 200) {
-                String detail = extractErrorMessage(response.body());
-                log.warn("SiliconFlow HTTP {} model={} body={}", response.statusCode(), model,
-                        truncate(response.body(), 500));
-                if (response.statusCode() == 401) {
-                    throw new AiNotConfiguredException(formatUpstreamError(response.statusCode(), detail));
-                }
-                throw new IllegalArgumentException(formatUpstreamError(response.statusCode(), detail));
+            String lastUser = seedMemory(memoryId, request);
+            CitizenAssistant assistant = assistantFactory.assistant(model);
+            String answer = assistant.chat(memoryId, lastUser);
+            if (answer == null || answer.isBlank()) {
+                throw new IllegalArgumentException("模型返回内容为空，可尝试在配置中更换 app.ai.model");
             }
-
-            JsonNode root = objectMapper.readTree(response.body());
-            JsonNode choice = root.path("choices").path(0);
-            JsonNode message = choice.path("message");
-
-            // 处理 Tool Calls
-            if (message.has("tool_calls")) {
-                return handleToolCalls(apiKey, request, model, message.get("tool_calls"));
-            }
-
-            String text = extractMessageText(message);
-            if (text.isBlank()) {
-                log.warn("SiliconFlow empty content model={} body={}", model, truncate(response.body(), 500));
-                throw new IllegalArgumentException("模型返回内容为空，请检查 app.ai.model 是否在硅基流动可用");
-            }
-
             AiChatResponseDto dto = new AiChatResponseDto();
-            dto.setContent(text);
-            dto.setModel(root.path("model").asText(model));
+            dto.setContent(answer.trim());
+            dto.setModel(model);
             return dto;
-        } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("调用 AI 失败：" + e.getMessage());
+        } finally {
+            memoryStore.remove(memoryId);
+            sessionStore.end(memoryId);
         }
     }
 
-    private void runStream(String apiKey, ObjectNode body, SseEmitter emitter, String modelLabel) throws Exception {
-        String url = trimTrailingSlash(aiProperties.getBaseUrl()) + "/chat/completions";
-        
-        // 1. 发送"思考中"事件
-        log.info("AI chain: step 1 - 开始思考");
-        emitter.send(SseEmitter.event().data(toChainStepJson(1, "思考中", "正在理解你的问题...", "thinking")));
-        
-        HttpRequest httpRequest = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(aiProperties.getTimeoutSeconds()))
-                .header("Authorization", "Bearer " + apiKey.trim())
-                .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-                .build();
+    private void runAgentStream(
+            AiChatRequestDto request,
+            SseEmitter emitter,
+            String model,
+            AtomicBoolean progressed) throws Exception {
+        String memoryId = UUID.randomUUID().toString();
+        sessionStore.begin(memoryId, request.getCurrentLocation());
+        AtomicInteger uiStep = new AtomicInteger(0);
+        AtomicBoolean understood = new AtomicBoolean(false);
+        AtomicBoolean answerEmitted = new AtomicBoolean(false);
+        AtomicReference<String> modelUsed = new AtomicReference<>(model);
+        AtomicReference<Throwable> errorRef = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
 
-        log.info("AI stream request started: model={}, url={}", modelLabel, url);
-
-        HttpResponse<java.io.InputStream> response = httpClient.send(
-                httpRequest, HttpResponse.BodyHandlers.ofInputStream());
-
-        if (response.statusCode() != 200) {
-            String errBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
-            response.body().close();
-            log.warn("SiliconFlow stream HTTP {} model={} body={}", response.statusCode(), modelLabel,
-                    truncate(errBody, 500));
-            if (response.statusCode() == 401) {
-                throw new AiNotConfiguredException(formatUpstreamError(response.statusCode(), extractErrorMessage(errBody)));
-            }
-            throw new IllegalArgumentException(formatUpstreamError(response.statusCode(), extractErrorMessage(errBody)));
-        }
-
-        log.info("AI stream response received: HTTP 200");
-
-        String model = aiProperties.getModel();
-        StringBuilder full = new StringBuilder();
-        int lineCount = 0;
-        int chunkCount = 0;
-        boolean firstChunkReceived = false;
-        boolean thinkingStepUpdated = false;
-        long startTime = System.currentTimeMillis();
-        long firstChunkTimeoutMs = 15000; // 首次数据超时：15秒
-        long heartbeatIntervalMs = 10000; // 心跳间隔：10秒
-        long lastHeartbeatTime = startTime;
-
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                lineCount++;
-                
-                // 检查首次数据超时
-                if (!firstChunkReceived && System.currentTimeMillis() - startTime > firstChunkTimeoutMs) {
-                    log.error("AI stream first chunk timeout: {}ms elapsed, lines={}", 
-                            System.currentTimeMillis() - startTime, lineCount);
-                    throw new IllegalArgumentException("模型响应超时，请稍后重试");
-                }
-                
-                // 发送心跳保持连接
-                if (System.currentTimeMillis() - lastHeartbeatTime > heartbeatIntervalMs) {
-                    try {
-                        emitter.send(SseEmitter.event().data(toStreamJson("heartbeat", null, null)));
-                    } catch (Exception e) {
-                        log.warn("Failed to send heartbeat: {}", e.getMessage());
-                    }
-                    lastHeartbeatTime = System.currentTimeMillis();
-                }
-                
-                if (!line.startsWith("data:")) {
-                    continue;
-                }
-                String payload = line.substring(5).trim();
-                if (payload.isEmpty() || "[DONE]".equals(payload)) {
-                    if ("[DONE]".equals(payload)) {
-                        log.info("AI stream received [DONE], lines={}, chunks={}, contentLength={}", 
-                                lineCount, chunkCount, full.length());
-                        break;
-                    }
-                    continue;
-                }
-                try {
-                    JsonNode root = objectMapper.readTree(payload);
-                    if (root.has("model") && root.get("model").isTextual()) {
-                        model = root.get("model").asText(model);
-                    }
-                    JsonNode delta = root.path("choices").path(0).path("delta");
-                    String content = delta.path("content").asText("");
-                    String reasoning = delta.path("reasoning_content").asText("");
-                    String piece;
-                    String type;
-                    if (!content.isEmpty()) {
-                        piece = content;
-                        type = "answer";
-                    } else if (!reasoning.isEmpty()) {
-                        piece = reasoning.replaceAll("[()（）]", "");
-                        type = "reasoning";
-                    } else {
-                        log.debug("AI stream empty delta at line {}", lineCount);
-                        continue;
-                    }
-                    
-                    // 第一个数据块到达时，更新思考步骤为完成
-                    if (!firstChunkReceived && !thinkingStepUpdated) {
-                        log.info("AI chain: step 1 - 思考完成");
-                        emitter.send(SseEmitter.event().data(toChainStepJson(1, "思考中", "已理解问题，正在生成回答...", "done")));
-                        thinkingStepUpdated = true;
-                    }
-                    
-                    firstChunkReceived = true;
-                    chunkCount++;
-                    full.append(piece);
-                    emitter.send(SseEmitter.event().data(toStreamJson(type, piece, null)));
-                } catch (Exception e) {
-                    log.warn("AI stream parse error at line {}: {}", lineCount, e.getMessage());
-                }
-            }
-        }
-
-        if (full.length() == 0) {
-            log.error("AI stream returned empty content, model={}, lines={}, chunks={}", 
-                    modelLabel, lineCount, chunkCount);
-            throw new IllegalArgumentException("模型返回内容为空，可尝试在配置中更换 app.ai.model");
-        }
-
-        log.info("AI stream completed: model={}, contentLength={}", model, full.length());
-        emitter.send(SseEmitter.event().data(toStreamJson("done", null, model)));
-        emitter.complete();
-    }
-    
-    private String toChainStepJson(int step, String title, String desc, String status) throws Exception {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", "chain_step");
-        map.put("step", step);
-        map.put("title", title);
-        map.put("description", desc);
-        map.put("status", status); // "thinking", "done", "tool_call", "error"
-        return objectMapper.writeValueAsString(map);
-    }
-
-    private void sendStreamError(SseEmitter emitter, String message) {
         try {
-            emitter.send(SseEmitter.event().data(toStreamJson("error", message, null)));
-            emitter.complete();
+            sendSafe(emitter, toChainStepJson(uiStep.incrementAndGet(), "理解意图", "正在分析你要办的事…", "thinking"));
+
+            String lastUser = seedMemory(memoryId, request);
+            CitizenAssistant assistant = assistantFactory.assistant(model);
+
+            assistant.chatStream(memoryId, lastUser)
+                    .beforeToolExecution(before -> {
+                        if (!understood.getAndSet(true)) {
+                            sendSafe(emitter, toChainStepJson(uiStep.get(), "理解完成", "已识别任务，开始调用工具", "done"));
+                        }
+                        String funcName = before.request() != null ? before.request().name() : "tool";
+                        sendSafe(emitter, toChainStepJson(
+                                uiStep.incrementAndGet(),
+                                toolTitle(funcName),
+                                "正在执行 " + funcName,
+                                "tool_call"));
+                    })
+                    .onToolExecuted(execution -> {
+                        progressed.set(true);
+                        String funcName = execution.request() != null ? execution.request().name() : "tool";
+                        String result = execution.result();
+                        emitClientActionIfPresent(emitter, result);
+                        sendSafe(emitter, toChainStepJson(
+                                uiStep.get(),
+                                toolTitle(funcName),
+                                summarizeToolResult(funcName, result),
+                                "done"));
+                    })
+                    .onPartialThinking(thinking -> {
+                        if (thinking != null && thinking.text() != null && !thinking.text().isBlank()) {
+                            sendSafe(emitter, toStreamJson("reasoning", thinking.text(), null));
+                        }
+                    })
+                    .onPartialResponse(token -> {
+                        if (token != null && !token.isEmpty()) {
+                            if (!understood.getAndSet(true)) {
+                                sendSafe(emitter, toChainStepJson(uiStep.get(), "理解完成", "直接回答", "done"));
+                            }
+                            answerEmitted.set(true);
+                            progressed.set(true);
+                            sendSafe(emitter, toStreamJson("answer", token, null));
+                        }
+                    })
+                    .onCompleteResponse(response -> {
+                        if (response != null && response.modelName() != null) {
+                            modelUsed.set(response.modelName());
+                        }
+                        if (response != null && response.aiMessage() != null) {
+                            String text = response.aiMessage().text();
+                            // 硅基/DeepSeek 在 tool 轮后常不吐 partial：只要还没推过 answer，就补发全文
+                            if (text != null && !text.isBlank() && !answerEmitted.get()) {
+                                if (!understood.getAndSet(true)) {
+                                    sendSafe(emitter, toChainStepJson(uiStep.get(), "理解完成", "直接回答", "done"));
+                                }
+                                sendSafe(emitter, toChainStepJson(
+                                        uiStep.incrementAndGet(), "生成回复", "正在整理给你的说明…", "done"));
+                                chunkAnswer(emitter, text);
+                                answerEmitted.set(true);
+                                progressed.set(true);
+                            }
+                        }
+                        sendSafe(emitter, toStreamJson("done", null, modelUsed.get()));
+                        completeSafe(emitter);
+                        done.countDown();
+                    })
+                    .onError(err -> {
+                        errorRef.set(err);
+                        done.countDown();
+                    })
+                    .start();
+
+            boolean finished = done.await(aiProperties.getTimeoutSeconds() + 15L, TimeUnit.SECONDS);
+            if (!finished) {
+                throw new IllegalArgumentException("查询耗时较长，请稍后重试或换个更简短的问题");
+            }
+            if (errorRef.get() != null) {
+                throw wrapModelError(errorRef.get());
+            }
+        } finally {
+            memoryStore.remove(memoryId);
+            sessionStore.end(memoryId);
+        }
+    }
+
+    /** 写入 system + 历史（不含最后一条 user），返回最后一条用户内容 */
+    private String seedMemory(String memoryId, AiChatRequestDto request) {
+        List<AiChatMessageDto> history = trimHistory(request.getMessages());
+        ensureHasUserMessage(history);
+
+        int maxMessages = Math.max(4, aiProperties.getMaxHistoryMessages() + 4);
+        ChatMemory memory = memoryStore.getOrCreate(memoryId, maxMessages);
+        memory.clear();
+
+        String systemContent = systemPromptBuilder.build(request.getRoutePath(), request.getCurrentLocation());
+        memory.add(SystemMessage.from(systemContent));
+        memory.add(SystemMessage.from("当前北京时间：" + java.time.LocalDateTime.now()));
+
+        int lastUserIndex = indexOfLastUser(history);
+        String lastUser = sanitize(history.get(lastUserIndex).getContent());
+        if (lastUser.isEmpty()) {
+            throw new IllegalArgumentException("messages 中需至少包含一条有效的用户消息");
+        }
+
+        for (int i = 0; i < history.size(); i++) {
+            if (i == lastUserIndex) {
+                continue; // 本轮 user 由 AiServices 再写入，避免重复
+            }
+            AiChatMessageDto msg = history.get(i);
+            String content = sanitize(msg.getContent());
+            if (content.isEmpty()) {
+                continue;
+            }
+            if ("user".equalsIgnoreCase(msg.getRole())) {
+                memory.add(UserMessage.from(content));
+            } else {
+                memory.add(AiMessage.from(content));
+            }
+        }
+        return lastUser;
+    }
+
+    private static int indexOfLastUser(List<AiChatMessageDto> history) {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            AiChatMessageDto m = history.get(i);
+            if (m != null && "user".equalsIgnoreCase(m.getRole()) && m.getContent() != null
+                    && !m.getContent().trim().isEmpty()) {
+                return i;
+            }
+        }
+        throw new IllegalArgumentException("messages 中需至少包含一条有效的用户消息");
+    }
+
+    private static String lastUserContent(List<AiChatMessageDto> history) {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            AiChatMessageDto m = history.get(i);
+            if (m != null && "user".equalsIgnoreCase(m.getRole()) && m.getContent() != null) {
+                String c = m.getContent().trim();
+                if (!c.isEmpty()) {
+                    return c.length() > 2000 ? c.substring(0, 2000) : c;
+                }
+            }
+        }
+        throw new IllegalArgumentException("messages 中需至少包含一条有效的用户消息");
+    }
+
+    private void chunkAnswer(SseEmitter emitter, String finalText) {
+        int chunk = 28;
+        for (int i = 0; i < finalText.length(); i += chunk) {
+            String piece = finalText.substring(i, Math.min(i + chunk, finalText.length()));
+            sendSafe(emitter, toStreamJson("answer", piece, null));
+        }
+    }
+
+    private void emitClientActionIfPresent(SseEmitter emitter, String toolResult) {
+        try {
+            JsonNode node = objectMapper.readTree(toolResult);
+            JsonNode action = node.path("client_action");
+            if (!action.isObject()) {
+                return;
+            }
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("type", "action");
+            map.put("name", action.path("name").asText("navigate"));
+            if (action.has("path") && action.get("path").isTextual()) {
+                map.put("path", action.get("path").asText());
+            }
+            if (action.has("confirmType") && action.get("confirmType").isTextual()) {
+                map.put("confirmType", action.get("confirmType").asText());
+            }
+            if (action.has("title") && action.get("title").isTextual()) {
+                map.put("title", action.get("title").asText());
+            }
+            if (action.has("summary") && action.get("summary").isTextual()) {
+                map.put("summary", action.get("summary").asText());
+            }
+            if (action.has("query") && action.get("query").isObject()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> query = objectMapper.convertValue(action.get("query"), Map.class);
+                map.put("query", query);
+            }
+            if (action.has("payload") && action.get("payload").isObject()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> payload = objectMapper.convertValue(action.get("payload"), Map.class);
+                map.put("payload", payload);
+            }
+            if (action.has("lng") && action.get("lng").isNumber()) {
+                map.put("lng", action.get("lng").asDouble());
+            }
+            if (action.has("lat") && action.get("lat").isNumber()) {
+                map.put("lat", action.get("lat").asDouble());
+            }
+            sendSafe(emitter, objectMapper.writeValueAsString(map));
         } catch (Exception ignored) {
-            emitter.completeWithError(new IllegalArgumentException(message));
+            // 非 JSON 工具结果，忽略
         }
     }
 
-    private String toStreamJson(String type, String text, String model) throws Exception {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("type", type);
-        if ("error".equals(type)) {
-            map.put("message", text != null ? text : "未知错误");
-        } else if (text != null) {
-            map.put("content", text);
-        }
-        if (model != null) {
-            map.put("model", model);
-        }
-        return objectMapper.writeValueAsString(map);
+    private static String toolTitle(String funcName) {
+        return switch (funcName == null ? "" : funcName) {
+            case "get_current_vitality" -> "查询活力数据";
+            case "get_nearby_facilities" -> "查询附近设施";
+            case "get_city_vitality" -> "查询区域活力";
+            case "list_scenarios" -> "列出改造方案";
+            case "navigate_app" -> "打开应用页面";
+            case "open_feedback" -> "打开提建议";
+            case "open_life_circle" -> "打开生活圈";
+            case "set_map_location" -> "定位地图";
+            case "propose_feedback" -> "拟反馈草稿";
+            case "propose_vote" -> "拟投票确认";
+            case "propose_street_photo" -> "准备街拍";
+            default -> "调用工具";
+        };
     }
 
-    private String prepareRequest(Long userId) {
+    private static String summarizeToolResult(String funcName, String result) {
+        if (result == null || result.isBlank()) {
+            return "已完成";
+        }
+        if (result.contains("\"confirm\"")) {
+            return "已生成待确认卡片";
+        }
+        if (result.contains("client_action")) {
+            return "已向客户端下发操作";
+        }
+        String oneLine = result.replace('\n', ' ').trim();
+        return oneLine.length() > 48 ? oneLine.substring(0, 48) + "…" : oneLine;
+    }
+
+    private String prepareRequest(Long userId, String clientIp, boolean authenticated) {
         if (!aiProperties.isEnabled()) {
-            throw new AiNotConfiguredException("AI 助手已关闭，请联系管理员开启 app.ai.enabled");
+            throw new AiNotConfiguredException("AI 助手未启用");
         }
         String apiKey = aiProperties.getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
-            throw new AiNotConfiguredException(
-                    "AI 服务未配置：请在服务端设置环境变量 SILICONFLOW_API_KEY 后重启后端");
+            throw new AiNotConfiguredException("未配置 SILICONFLOW_API_KEY / app.ai.api-key");
         }
-        aiRateLimiter.checkAndConsume(userId);
-        return apiKey;
+        String rateKey = resolveRateLimitKey(userId, clientIp, authenticated);
+        aiRateLimiter.checkAndConsumeChat(rateKey, authenticated);
+        return apiKey.trim();
+    }
+
+    private boolean isInternalCaller(String clientIp) {
+        return clientIp != null && clientIp.startsWith("internal:");
+    }
+
+    private String resolveRateLimitKey(Long userId, String clientIp, boolean authenticated) {
+        if (authenticated && userId != null) {
+            return "user:" + userId;
+        }
+        if (clientIp != null && !clientIp.isBlank()) {
+            return "ip:" + clientIp.trim();
+        }
+        return "guest";
     }
 
     private void ensureHasUserMessage(List<AiChatMessageDto> history) {
@@ -374,289 +470,11 @@ public class AiChatServiceImpl implements AiChatService {
         }
     }
 
-    private ObjectNode buildRequestBody(AiChatRequestDto request, String model, boolean stream) {
-        List<AiChatMessageDto> history = trimHistory(request.getMessages());
-        ensureHasUserMessage(history);
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("model", model);
-        body.put("max_tokens", aiProperties.getMaxTokens());
-        body.put("temperature", aiProperties.getTemperature());
-        body.put("stream", stream);
-        
-        // DeepSeek-V4-Flash 模型需要此参数启用思考链模式
-        if (model != null && model.contains("DeepSeek-V4-Flash")) {
-            body.put("reasoning_type", "deepseek_reasoning");
-        }
-
-        addTools(body);
-
-        ArrayNode messages = body.putArray("messages");
-        
-        // 使用自定义系统提示词，若无则使用默认值
-        String systemContent = request.getSystemPrompt();
-        if (systemContent == null || systemContent.isBlank()) {
-            systemContent = buildSystemPrompt(request.getRoutePath(), request.getCurrentLocation());
-        }
-        messages.addObject()
-                .put("role", "system")
-                .put("content", systemContent);
-        
-        // 插入当前时间上下文
-        messages.addObject()
-                .put("role", "system")
-                .put("content", "当前北京时间：" + java.time.LocalDateTime.now());
-                
-        for (AiChatMessageDto msg : history) {
-            String content = sanitize(msg.getContent());
-            if (content.isEmpty()) {
-                continue;
-            }
-            messages.addObject()
-                    .put("role", msg.getRole())
-                    .put("content", content);
-        }
-        return body;
-    }
-
-    private AiChatResponseDto handleToolCalls(String apiKey, AiChatRequestDto request, String model, JsonNode toolCalls) throws Exception {
-        List<AiChatMessageDto> messages = new ArrayList<>(request.getMessages());
-        
-        // 1. 添加助手发出的 tool_calls 消息（必须）
-        ObjectNode assistantMsg = objectMapper.createObjectNode();
-        assistantMsg.put("role", "assistant");
-        assistantMsg.set("tool_calls", toolCalls);
-        
-        for (JsonNode call : toolCalls) {
-            String funcName = call.path("function").path("name").asText();
-            JsonNode args = objectMapper.readTree(call.path("function").path("arguments").asText());
-            String callId = call.path("id").asText();
-            
-            String result = executeTool(funcName, args, request.getCurrentLocation());
-            
-            // 将工具执行结果加入上下文
-            AiChatMessageDto toolMsg = new AiChatMessageDto();
-            toolMsg.setRole("tool");
-            toolMsg.setContent(result);
-            messages.add(toolMsg);
-        }
-        
-        // 发起第二次请求（携带工具结果）
-        AiChatRequestDto secondRequest = new AiChatRequestDto();
-        secondRequest.setMessages(messages);
-        secondRequest.setSystemPrompt(request.getSystemPrompt());
-        secondRequest.setRoutePath(request.getRoutePath());
-        secondRequest.setCurrentLocation(request.getCurrentLocation());
-        
-        return invokeChat(apiKey, secondRequest, model, false);
-    }
-
-    private String executeTool(String funcName, JsonNode args, AiChatRequestDto.LocationDto currentLocation) {
-        try {
-            switch (funcName) {
-                case "get_current_vitality":
-                    return getCurrentVitality(args, currentLocation);
-                case "get_nearby_facilities":
-                    return getNearbyFacilities(args, currentLocation);
-                case "get_city_vitality":
-                    return getCityVitality(args);
-                default:
-                    return "未知工具: " + funcName;
-            }
-        } catch (Exception e) {
-            log.error("工具执行失败: {} - {}", funcName, e.getMessage(), e);
-            return "工具执行失败: " + e.getMessage();
-        }
-    }
-
-    private String getCurrentVitality(JsonNode args, AiChatRequestDto.LocationDto location) {
-        Double lng = args.has("lng") ? args.path("lng").asDouble() : (location != null ? location.getLng() : null);
-        Double lat = args.has("lat") ? args.path("lat").asDouble() : (location != null ? location.getLat() : null);
-        
-        if (lng == null || lat == null) {
-            return "无法获取活力数据：缺少位置信息";
-        }
-        
-        try {
-            VitalityAroundDto vitalityData = roadVitalityService.getRoadVitalityAround(lng, lat, 500.0);
-            
-            if (vitalityData == null) {
-                return "当前位置暂无活力分析数据，建议您移动地图到有街景数据的区域查询。";
-            }
-            
-            if (!Boolean.TRUE.equals(vitalityData.getHasVitalityData())) {
-                StringBuilder sb = new StringBuilder();
-                sb.append("当前位置暂无活力分析数据。");
-                
-                if (vitalityData.getNearestSampleDistanceM() != null) {
-                    double distanceM = vitalityData.getNearestSampleDistanceM();
-                    String distanceText = distanceM < 1000 
-                            ? distanceM + "米" 
-                            : String.format("%.1f公里", distanceM / 1000);
-                    
-                    sb.append("\n· 最近有数据的区域距离此处约 ").append(distanceText);
-                    
-                    if (vitalityData.getNearestSampleLng() != null && vitalityData.getNearestSampleLat() != null) {
-                        sb.append("\n· 建议您可以在地图上移动到该位置查询活力分析。");
-                    }
-                }
-                
-                return sb.toString();
-            }
-            
-            StringBuilder sb = new StringBuilder();
-            sb.append("【当前位置活力数据】\n");
-            if (vitalityData.getVitalityScore() != null) {
-                sb.append("· 活力分：").append(vitalityData.getVitalityScore().intValue()).append("\n");
-            }
-            if (vitalityData.getGreenViewLabel() != null) {
-                sb.append("· 绿化：").append(vitalityData.getGreenViewLabel()).append("\n");
-            }
-            if (vitalityData.getStreetSampleCount() != null) {
-                sb.append("· 采样点：").append(vitalityData.getStreetSampleCount()).append("个");
-            }
-            if (vitalityData.getOverallSuggestion() != null) {
-                sb.append("\n· 建议：").append(vitalityData.getOverallSuggestion());
-            }
-            
-            return sb.toString();
-        } catch (Exception e) {
-            log.error("获取活力数据失败", e);
-            return "获取活力数据失败";
-        }
-    }
-
-    private String getNearbyFacilities(JsonNode args, AiChatRequestDto.LocationDto location) {
-        Double lng = args.has("lng") ? args.path("lng").asDouble() : (location != null ? location.getLng() : null);
-        Double lat = args.has("lat") ? args.path("lat").asDouble() : (location != null ? location.getLat() : null);
-        String type = args.has("type") ? args.path("type").asText(null) : null;
-        int limit = args.has("limit") ? args.path("limit").asInt(5) : 5;
-
-        if (lng == null || lat == null) {
-            return "无法获取设施数据：缺少位置信息";
-        }
-
-        try {
-            LifeCircleDto lifeCircleData = publicService.getLifeCircleAround(lng, lat, type);
-            if (lifeCircleData == null || lifeCircleData.getFacilities() == null || lifeCircleData.getFacilities().isEmpty()) {
-                return "当前位置附近暂无设施数据";
-            }
-
-            List<NearbyFacilityDto> facilities = lifeCircleData.getFacilities();
-            StringBuilder sb = new StringBuilder();
-            sb.append("【附近设施】\n");
-
-            int count = 0;
-            for (NearbyFacilityDto facility : facilities) {
-                if (count >= limit) break;
-                String name = facility.getName();
-                String category = facility.getCategoryLabel();
-                Double distanceM = facility.getDistance();
-
-                sb.append("· ").append(name);
-                if (category != null && !category.isEmpty()) {
-                    sb.append(" (").append(category).append(")");
-                }
-                if (distanceM != null) {
-                    if (distanceM < 1000) {
-                        sb.append(" - ").append(distanceM.intValue()).append("米");
-                    } else {
-                        sb.append(" - ").append(String.format("%.1f", distanceM / 1000)).append("公里");
-                    }
-                }
-                sb.append("\n");
-                count++;
-            }
-
-            if (count == 0) {
-                sb.append("暂无设施数据");
-            }
-
-            return sb.toString();
-        } catch (Exception e) {
-            log.error("获取设施数据失败", e);
-            return "获取设施数据失败";
-        }
-    }
-
-    private String getCityVitality(JsonNode args) {
-        double minLng = args.path("minLng").asDouble();
-        double minLat = args.path("minLat").asDouble();
-        double maxLng = args.path("maxLng").asDouble();
-        double maxLat = args.path("maxLat").asDouble();
-        List<VitalityMapDto> data = vitalityService.getVitalityMapData(minLng, minLat, maxLng, maxLat);
-        double avgVitality = data.stream().mapToDouble(VitalityMapDto::getVitalityScore).average().orElse(0.0);
-        double avgGreen = data.stream().mapToDouble(VitalityMapDto::getGreenRatio).average().orElse(0.0);
-        return String.format("区域平均活力分: %.2f, 平均绿视率: %.2f%%, 包含采样点: %d", 
-                avgVitality, avgGreen * 100, data.size());
-    }
-
-    private void addTools(ObjectNode body) {
-        // 如果是流式输出，暂时关闭工具调用（简化逻辑）
-        if (body.path("stream").asBoolean()) {
-            return;
-        }
-        
-        ArrayNode tools = body.putArray("tools");
-        
-        // 工具1：获取当前位置活力分
-        ObjectNode getCurrentVitality = tools.addObject();
-        getCurrentVitality.put("type", "function");
-        ObjectNode func1 = getCurrentVitality.putObject("function");
-        func1.put("name", "get_current_vitality");
-        func1.put("description", "获取用户当前位置或指定位置的活力分、绿视率等数据。如果用户询问「这里活力怎么样」、「活力分多少」等问题，调用此工具。");
-        ObjectNode params1 = func1.putObject("parameters");
-        params1.put("type", "object");
-        ObjectNode p1 = params1.putObject("properties");
-        p1.putObject("lng").put("type", "number").put("description", "经度（可选，如果不传使用用户当前位置）");
-        p1.putObject("lat").put("type", "number").put("description", "纬度（可选，如果不传使用用户当前位置）");
-        
-        // 工具2：获取附近设施
-        ObjectNode getNearbyFacilities = tools.addObject();
-        getNearbyFacilities.put("type", "function");
-        ObjectNode func2 = getNearbyFacilities.putObject("function");
-        func2.put("name", "get_nearby_facilities");
-        func2.put("description", "获取用户当前位置或指定位置附近的设施列表（医院、学校、公园等）。如果用户询问「附近有公园吗」、「周围有什么设施」等问题，调用此工具。");
-        ObjectNode params2 = func2.putObject("parameters");
-        params2.put("type", "object");
-        ObjectNode p2 = params2.putObject("properties");
-        p2.putObject("lng").put("type", "number").put("description", "经度（可选）");
-        p2.putObject("lat").put("type", "number").put("description", "纬度（可选）");
-        p2.putObject("type").put("type", "string").put("description", "设施类型筛选（可选）：医院、学校、公园、超市等");
-        p2.putObject("limit").put("type", "integer").put("description", "返回数量限制，默认5个");
-        
-        // 工具3：获取区域平均活力（保留原有）
-        ObjectNode getVitality = tools.addObject();
-        getVitality.put("type", "function");
-        ObjectNode func3 = getVitality.putObject("function");
-        func3.put("name", "get_city_vitality");
-        func3.put("description", "获取指定区域的平均城市活力分、绿视率和设施密度。坐标范围通过 bbox 传入。");
-        ObjectNode params3 = func3.putObject("parameters");
-        params3.put("type", "object");
-        ObjectNode p3 = params3.putObject("properties");
-        p3.putObject("minLng").put("type", "number");
-        p3.putObject("minLat").put("type", "number");
-        p3.putObject("maxLng").put("type", "number");
-        p3.putObject("maxLat").put("type", "number");
-        ArrayNode req3 = params3.putArray("required");
-        req3.add("minLng").add("minLat").add("maxLng").add("maxLat");
-
-        body.put("tool_choice", "auto");
-    }
-
-    private HttpResponse<String> sendJsonRequest(String apiKey, ObjectNode body) throws Exception {
-        String url = trimTrailingSlash(aiProperties.getBaseUrl()) + "/chat/completions";
-        HttpRequest httpRequest = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(aiProperties.getTimeoutSeconds()))
-                .header("Authorization", "Bearer " + apiKey.trim())
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-                .build();
-        return httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-    }
-
     private List<AiChatMessageDto> trimHistory(List<AiChatMessageDto> input) {
         List<AiChatMessageDto> list = new ArrayList<>();
+        if (input == null) {
+            return list;
+        }
         for (AiChatMessageDto m : input) {
             if (m == null || m.getRole() == null || m.getContent() == null) {
                 continue;
@@ -672,57 +490,9 @@ public class AiChatServiceImpl implements AiChatService {
         }
         int max = Math.max(2, aiProperties.getMaxHistoryMessages());
         if (list.size() > max) {
-            return list.subList(list.size() - max, list.size());
+            return new ArrayList<>(list.subList(list.size() - max, list.size()));
         }
         return list;
-    }
-
-    private String buildSystemPrompt(String routePath, AiChatRequestDto.LocationDto location) {
-        StringBuilder sb = new StringBuilder(SYSTEM_PROMPT);
-        
-        if (routePath != null && !routePath.isBlank()) {
-            String pageHint;
-            if (routePath.contains("/scenario/")) {
-                pageHint = "用户当前在「改造方案详情」页，可查看说明并投票（赞同/反对，可留言）。";
-            } else if (routePath.contains("/feedback/") && !"/feedback".equals(routePath)) {
-                pageHint = "用户当前在「反馈详情」页，可查看处理进度与内容。";
-            } else if (routePath.contains("home")) {
-                pageHint = "用户当前在「附近」页。";
-            } else if (routePath.contains("life-circle")) {
-                pageHint = "用户当前在「生活圈」页。";
-            } else if (routePath.contains("feedback")) {
-                pageHint = "用户当前在「提建议」页。";
-            } else if (routePath.contains("profile")) {
-                pageHint = "用户当前在「我的」页。";
-            } else {
-                pageHint = "用户当前路径：" + routePath;
-            }
-            sb.append("\n").append(pageHint);
-        }
-        
-        if (location != null && location.getLng() != null && location.getLat() != null) {
-            sb.append("\n\n【当前位置上下文】");
-            sb.append("\n· 经度：").append(location.getLng());
-            sb.append("\n· 纬度：").append(location.getLat());
-            if (location.getAddress() != null && !location.getAddress().isBlank()) {
-                sb.append("\n· 地址：").append(location.getAddress());
-            }
-            sb.append("\n用户可能会询问关于当前位置的问题，请使用工具获取实时数据回答。");
-        }
-        
-        return sb.toString();
-    }
-
-    /** 合并 content 与 reasoning_content（思考链模型） */
-    private static String extractMessageText(JsonNode message) {
-        if (message == null || message.isMissingNode()) {
-            return "";
-        }
-        String content = message.path("content").asText("");
-        if (!content.isBlank()) {
-            return content.trim();
-        }
-        return message.path("reasoning_content").asText("").trim();
     }
 
     private String sanitize(String text) {
@@ -736,66 +506,101 @@ public class AiChatServiceImpl implements AiChatService {
         return t;
     }
 
-    private String formatUpstreamError(int status, String detail) {
-        String base = "上游返回 HTTP " + status;
-        if (detail == null || detail.isBlank()) {
-            if (status == 401) {
-                return base + "：API Key 无效或未授权，请检查 SILICONFLOW_API_KEY";
-            }
-            if (status == 403) {
-                return base + "：无权限，请确认账户余额与模型权限";
-            }
-            if (status == 429) {
-                return base + "：请求过于频繁或额度不足";
-            }
-            return base;
+    private static boolean shouldRetryFallback(String msg) {
+        if (msg == null) {
+            return false;
         }
-        return base + "：" + detail;
+        return msg.contains("模型服务异常")
+                || msg.contains("内容为空")
+                || msg.contains("工具调用")
+                || msg.contains("HTTP")
+                || msg.contains("timeout")
+                || msg.contains("超时");
     }
 
-    private String extractErrorMessage(String body) {
-        if (body == null || body.isBlank()) {
-            return "";
+    private static RuntimeException wrapModelError(Throwable e) {
+        if (e instanceof AiNotConfiguredException configured) {
+            return configured;
         }
+        if (e instanceof IllegalArgumentException illegal) {
+            return illegal;
+        }
+        String msg = rootMessage(e);
+        if (msg.contains("401") || msg.toLowerCase().contains("unauthorized")
+                || msg.toLowerCase().contains("invalid api key")) {
+            return new AiNotConfiguredException("API Key 无效或未授权，请检查 SILICONFLOW_API_KEY");
+        }
+        return new IllegalArgumentException("模型服务异常：" + msg);
+    }
+
+    private static String rootMessage(Throwable e) {
+        Throwable cur = e;
+        while (cur.getCause() != null && cur.getCause() != cur) {
+            cur = cur.getCause();
+        }
+        String msg = cur.getMessage();
+        return msg != null && !msg.isBlank() ? msg : e.getClass().getSimpleName();
+    }
+
+    private void sendStreamError(SseEmitter emitter, String message) {
         try {
-            JsonNode root = objectMapper.readTree(body);
-            StringBuilder sb = new StringBuilder();
-            if (root.has("code")) {
-                sb.append("code=").append(root.get("code").asText()).append(" ");
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("type", "error");
+            map.put("message", message != null ? message : "Agent 执行失败");
+            emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(map)));
+            emitter.complete();
+        } catch (Exception ex) {
+            emitter.completeWithError(ex);
+        }
+    }
+
+    private void sendSafe(SseEmitter emitter, String json) {
+        try {
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().data(json));
             }
-            if (root.has("message") && root.get("message").isTextual()) {
-                sb.append(root.get("message").asText());
+        } catch (Exception e) {
+            log.debug("SSE send failed: {}", e.getMessage());
+        }
+    }
+
+    private void completeSafe(SseEmitter emitter) {
+        try {
+            synchronized (emitter) {
+                emitter.complete();
             }
-            if (root.path("error").isTextual()) {
-                if (sb.length() > 0) sb.append(" ");
-                sb.append(root.get("error").asText());
-            }
-            if (root.path("error").isObject()) {
-                JsonNode err = root.get("error");
-                if (err.has("message")) {
-                    if (sb.length() > 0) sb.append(" ");
-                    sb.append(err.get("message").asText());
-                }
-                if (err.has("code")) {
-                    if (sb.length() > 0) sb.append(" ");
-                    sb.append("code=").append(err.get("code").asText());
-                }
-            }
-            return sb.toString().trim();
         } catch (Exception ignored) {
-            return truncate(body, 200);
+            // ignore
         }
     }
 
-    private static String truncate(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max) + "...";
+    private String toStreamJson(String type, String content, String model) {
+        try {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("type", type);
+            if (content != null) {
+                map.put("content", content);
+            }
+            if (model != null) {
+                map.put("model", model);
+            }
+            return objectMapper.writeValueAsString(map);
+        } catch (Exception e) {
+            return "{\"type\":\"" + type + "\"}";
+        }
     }
 
-    private String trimTrailingSlash(String url) {
-        if (url == null || url.isEmpty()) {
-            return "https://api.siliconflow.cn/v1";
+    private String toChainStepJson(int step, String title, String description, String status) {
+        try {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("type", "chain_step");
+            map.put("step", step);
+            map.put("title", title);
+            map.put("description", description);
+            map.put("status", status);
+            return objectMapper.writeValueAsString(map);
+        } catch (Exception e) {
+            return "{\"type\":\"chain_step\"}";
         }
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 }

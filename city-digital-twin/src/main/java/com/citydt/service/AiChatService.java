@@ -6,7 +6,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 public interface AiChatService {
 
-    AiChatResponseDto chat(AiChatRequestDto request, Long userId);
+    AiChatResponseDto chat(AiChatRequestDto request, Long userId, String clientIp, boolean authenticated);
 
-    SseEmitter streamChat(AiChatRequestDto request, Long userId);
+    SseEmitter streamChat(AiChatRequestDto request, Long userId, String clientIp, boolean authenticated);
 }
